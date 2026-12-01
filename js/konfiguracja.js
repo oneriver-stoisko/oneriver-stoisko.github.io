@@ -1,7 +1,7 @@
 // Stałe aplikacji stoiska. Dane do płatności są domyślne dla wszystkich urządzeń;
 // na danym urządzeniu można je zmienić w Ustawieniach.
 
-export const WERSJA = '0.25.0';
+export const WERSJA = '0.26.0';
 
 // Stoisko ma własny adres (osobna „strona” dla telefonu – inaczej Chrome na Androidzie myli je z Finansami).
 export const ADRES_STOISKA = 'https://oneriver-stoisko.github.io/';
@@ -15,7 +15,7 @@ export const TRANSPORT_DOMYSLNY = 12;
 
 /**
  * Pozycje spoza cennika → kartoteki zbiorcze w Subiekcie, po jednej na grupę: INCO_01_RAPE, INCO_03_BIZUTERIA…
- * (OFI_… w pliku OFI). W Subiekcie to usługa z ceną 0 – bez stanów magazynowych; prawdziwa cena idzie na paragonie,
+ * (OFI_… w pliku OFI). W Subiekcie to towar z ceną 0 i nazwą = symbol (stan wprowadzony raz dokumentem PW); prawdziwa cena idzie na paragonie,
  * a nazwa wpisana przy sprzedaży i uwaga – w uwagach paragonu. „grupa” = nazwa grupy w Subiekcie (różni się w INCO i OFI).
  */
 export const GRUPY_SPOZA = [
@@ -35,7 +35,7 @@ export const symbolSpoza = (k, podmiot) => { const g = grupaSpoza(k); return g ?
 /** Grupa z symbolu kartoteki zbiorczej (INCO_03_BIZUTERIA → Biżuteria) albo null. */
 export const grupaSymbolu = symbol => { const m = /^(INCO|OFI)_(\d\d)_/.exec(String(symbol || '')); return m ? grupaSpoza(m[2]) || null : null; };
 /** Kartoteka zbiorcza do pliku EPP (nazwa w Subiekcie, grupa podmiotu, cena 0). */
-export const kartotekaSpoza = (g, podmiot) => ({ symbol: symbolSpoza(g.k, podmiot), nazwa: `${g.nazwa} – spoza cennika`, typ: 'usługa',
+export const kartotekaSpoza = (g, podmiot) => ({ symbol: symbolSpoza(g.k, podmiot), nazwa: symbolSpoza(g.k, podmiot), typ: 'towar',
   grupa: g.grupa[podmiotSpoza(podmiot)], jm: 'szt.', vat: 23, cena: 0, cenaCennik: 0 });
 
 // Publiczny formularz zamówień dla klientów (link do wysłania klientowi).

@@ -787,3 +787,7 @@ a.dup-pasek { display: block; text-decoration: none; font-weight: 700; }
 .spoza-okno .spoza-rzad { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .spoza-okno select, .spoza-okno input { width: 100%; }
 @media (max-width: 420px) { .poz-spoza { grid-template-columns: 1fr; } }
+#kartoteki-spoza .spoza-rzad { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lista-spoza { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.lista-spoza li { display: grid; gap: 2px; }
+.lista-spoza small { color: var(--szary, #666); }

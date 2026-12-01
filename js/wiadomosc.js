@@ -4,7 +4,7 @@
 import { ustawienia } from './api.js';
 import { PLATNE_POZNIEJ, czyTransport, linkSledzeniaPrzewoznika, MIEDZYNARODOWY, czyInPost, linkRevolut, ZAPLATA_STALE } from './konfiguracja.js';
 import { kwotaTxt, iloscTxt, num } from './util.js';
-import { telefonE164, klient, krotkiNumer } from './dane.js';
+import { telefonE164, krotkiNumer } from './dane.js';
 
 export const linkSledzenia = (nr, przewoznik = 'InPost') => linkSledzeniaPrzewoznika(przewoznik, nr);
 
@@ -47,8 +47,6 @@ export function platnosciZamowienia(zam) {
   } catch { /* starsze */ }
   return [{ forma: zam.forma_platnosci || 'Przelew', kwota: num(zam.suma_brutto), zaplacone: zam.status === 'opłacone' || !PLATNE_POZNIEJ.has(zam.forma_platnosci) }];
 }
-const doZaplatyPrzed = pl => pl.filter(p => !p.zaplacone).reduce((a, p) => a + p.kwota, 0);
-const wDopelniaczu = f => ({ Gotówka: 'gotówką', Karta: 'kartą', BLIK: 'BLIK-iem', Przelew: 'przelewem', Pobranie: 'za pobraniem' }[f] || String(f || '').toLowerCase());
 
 /** Język wiadomości: zapisany przy zamówieniu, a gdy go brak – angielski dla InPost International i płatności w EUR. */
 export const jezykZamowienia = zam => zam.jezyk === 'en' || zam.jezyk === 'pl' ? zam.jezyk
@@ -62,113 +60,82 @@ export const euroTxt = (k, en = true) => {
 };
 
 export function tematWiadomosci(zam) {
-  return jezykZamowienia(zam) === 'en' ? `ONE RIVER – order ${zam.id}` : `ONE RIVER – zamówienie ${zam.id}`;
+  return jezykZamowienia(zam) === 'en' ? `ONE RIVER – order ${krotkiNumer(zam.id)}` : `ONE RIVER – zamówienie ${krotkiNumer(zam.id)}`;
 }
 
-/** Wiadomość po angielsku (klienci zagraniczni). Przy płatności w EUR ceny podajemy łącznie w euro. */
-function trescEN(zam, pozycje) {
+/** Paczkomat: sam kod (WAW123M); adres kuriera – w całości. */
+const adresKrotko = zam => {
+  const a = String(zam.adres_dostawy || '').replace(/\s*\n\s*/g, ', ');
+  const m = /^([A-Z]{2,3}[A-Z0-9]{2,9})(,|$)/.exec(a);
+  return m ? m[1] : a;
+};
+
+/**
+ * Wiadomość do klienta – tylko to, co potrzebne: krótki numer, produkty, dostawa, razem, jak zapłacić.
+ * Przy płatności w EUR ceny podajemy łącznie w euro. en = po angielsku (klienci zagraniczni).
+ */
+function tresc(zam, pozycje, en) {
   const { platnosc } = ustawienia();
   const eur = zam.waluta === 'EUR';
-  const linie = [`ONE RIVER – order ${zam.id}`, ''];
+  const nr = krotkiNumer(zam.id);
+  const T = en
+    ? { zam: 'order', wiecej: n => `…and ${n} more`, gratis: 'free', odbiorca: 'postage paid on delivery', razem: 'Total', wycena: 'Shipping quoted individually – paying for the order means you accept it.',
+        sledz: 'Tracking', zaplacono: 'Paid – thank you!', pobranie: k => `Cash on delivery: ${k} – pay the courier when you receive the parcel.`,
+        doZaplaty: (k, w) => `To pay: ${k}${w ? ' by bank transfer (EUR)' : ''} – transfer title: ${nr}`, odb: 'Recipient', adr: 'Address', konto: 'Account', blik: 'BLIK (Polish mobile payment)',
+        kopiuj: 'Copy the details', dzieki: 'Thank you! oneriver.pl' }
+    : { zam: 'zamówienie', wiecej: n => `…i jeszcze ${n} poz.`, gratis: 'gratis', odbiorca: 'przesyłkę opłacasz przy odbiorze', razem: 'Razem', wycena: 'Koszt wysyłki wyceniony indywidualnie – opłacenie zamówienia oznacza akceptację.',
+        sledz: 'Śledzenie', zaplacono: 'Zapłacono – dziękujemy!', pobranie: k => `Za pobraniem: ${k} – płacisz przy odbiorze.`,
+        doZaplaty: (k, w) => `Do zapłaty: ${k}${w ? ' (przelew w euro)' : ''} – w tytule: ${nr}`, odb: 'Odbiorca', adr: 'Adres', konto: 'Konto', blik: 'BLIK na telefon',
+        kopiuj: 'Dane do skopiowania', dzieki: 'Dziękujemy! oneriver.pl' };
+  const linie = [`ONE RIVER – ${T.zam} ${nr}`, ''];
   const prod = produkty(pozycje);
   prod.slice(0, MAKS_POZYCJI).forEach(p => {
     const ilosc = num(p.ilosc);
     linie.push(eur ? `${p.nazwa}${ilosc === 1 ? '' : ' × ' + iloscTxt(ilosc)}` : `${p.nazwa}: ${ilosc === 1 ? '' : iloscTxt(ilosc) + ' × '}${kwotaTxt(num(p.cena))}`);
   });
-  if (prod.length > MAKS_POZYCJI) linie.push(`…and ${prod.length - MAKS_POZYCJI} more`);
+  if (prod.length > MAKS_POZYCJI) linie.push(T.wiecej(prod.length - MAKS_POZYCJI));
   if (zam.dostawa) {
     const koszt = num(zam.koszt_dostawy);
-    // zamówienie z formularza bez przewoźnika (np. wysyłka wyceniona indywidualnie) – nazwa metody z formularza
-    const nazwa = !zam.przewoznik && zam.zrodlo === 'formularz' ? zam.dostawa
-      : zam.przewoznik === MIEDZYNARODOWY || czyInPost(zam.przewoznik) ? zam.przewoznik || 'InPost' : zam.dostawa;
-    const kosztEur = eur && koszt && num(zam.kurs) > 0 ? ': €' + Math.max(1, Math.round(koszt / num(zam.kurs))) : '';
-    linie.push(zam.oplaca_odbiorca === 'tak' ? `Shipping – ${nazwa}: postage paid on delivery`
-      : eur ? `Shipping – ${nazwa}${koszt ? kosztEur : ': free'}` : `Shipping – ${nazwa}: ${koszt ? kwotaTxt(koszt) : 'free'}`);
-    if (zam.adres_dostawy) linie.push(`${/paczkomat/i.test(zam.dostawa) ? 'Parcel locker / pickup point' : 'Address'}: ${String(zam.adres_dostawy).replace(/\s*\n\s*/g, ', ')}`);
-    if (zam.koszt_do_ustalenia === 'ustalono') linie.push('We have quoted the shipping individually. If you accept the cost, please pay for the order – that is your confirmation. If not, just reply to this message.');
-    if (zam.nr_przesylki) {
-      const link = linkSledzenia(zam.nr_przesylki, zam.przewoznik || 'InPost');
-      linie.push(`Tracking number: ${zam.nr_przesylki}`);
-      if (link) linie.push(`Track your parcel: ${link}`);
-      if (czyInPost(zam.przewoznik) && /@/.test(klient(zam.klient_id)?.email || '')) linie.push('We will email you when the parcel has been sent.');
-    }
+    const nazwa = en ? (!zam.przewoznik && zam.zrodlo === 'formularz' ? zam.dostawa
+      : zam.przewoznik === MIEDZYNARODOWY || czyInPost(zam.przewoznik) ? zam.przewoznik || 'InPost' : zam.dostawa) : zam.dostawa;
+    const kosztTxt = zam.oplaca_odbiorca === 'tak' ? T.odbiorca : !koszt ? T.gratis
+      : eur ? (num(zam.kurs) > 0 ? euroTxt(Math.max(1, Math.round(koszt / num(zam.kurs))), en) : '') : kwotaTxt(koszt);
+    const adres = adresKrotko(zam);
+    linie.push(`${nazwa}${kosztTxt ? ': ' + kosztTxt : ''}${adres ? ` (${adres})` : ''}`);
   }
-  linie.push(`Total: ${eur ? euroTxt(zam.suma_eur) : kwotaTxt(num(zam.suma_brutto))}`, '');
+  linie.push(`${T.razem}: ${eur ? euroTxt(zam.suma_eur, en) : kwotaTxt(num(zam.suma_brutto))}`);
+  if (zam.koszt_do_ustalenia === 'ustalono') linie.push(T.wycena);
+  if (zam.nr_przesylki) {
+    const link = linkSledzenia(zam.nr_przesylki, zam.przewoznik || 'InPost');
+    linie.push(`${T.sledz}: ${link || zam.nr_przesylki}`);
+  }
 
   const pl = platnosciZamowienia(zam);
   const pobranie = pl.filter(p => !p.zaplacone && p.forma === 'Pobranie').reduce((a, p) => a + p.kwota, 0);
   const doZaplaty = pl.filter(p => !p.zaplacone && p.forma !== 'Pobranie').reduce((a, p) => a + p.kwota, 0);
-  if (pobranie > 0.005) linie.push(`Cash on delivery: ${kwotaTxt(Math.round(pobranie * 100) / 100)} – please pay the courier when you receive the parcel${zam.oplaca_odbiorca === 'tak' ? ', plus the postage' : ''}.`);
-  if (doZaplaty <= 0.005 && pobranie <= 0.005) linie.push('Paid – thank you!');
-  else if (doZaplaty <= 0.005) { /* tylko pobranie */ }
-  else if (eur) {
-    linie.push(`To pay: ${euroTxt(zam.suma_eur)} by bank transfer (EUR)`);
-    if (platnosc.odbiorcaEur || platnosc.odbiorca) linie.push(`Recipient: ${platnosc.odbiorcaEur || platnosc.odbiorca}`);
-    if (platnosc.adres) linie.push(`Recipient address: ${platnosc.adres}, Poland`);
+  linie.push('');
+  if (pobranie > 0.005) linie.push(T.pobranie(kwotaTxt(Math.round(pobranie * 100) / 100)));
+  if (doZaplaty <= 0.005 && pobranie <= 0.005) linie.push(T.zaplacono);
+  else if (doZaplaty > 0.005 && eur) {
+    linie.push(T.doZaplaty(euroTxt(zam.suma_eur, en), true));
+    if (platnosc.odbiorcaEur || platnosc.odbiorca) linie.push(`${T.odb}: ${platnosc.odbiorcaEur || platnosc.odbiorca}`);
+    if (platnosc.adres) linie.push(`${T.adr}: ${platnosc.adres}${en ? ', Poland' : ''}`);
     if (platnosc.kontoEur) linie.push(`IBAN: ${platnosc.kontoEur}`);
     if (platnosc.swift) linie.push(`BIC/SWIFT: ${platnosc.swift}`);
-    linie.push('Please put the order number in the transfer title:', zam.id, '', 'Copy the order number and payment details with one tap:', linkPlatnosci(zam, zam.suma_eur, true, true));
-  } else {
-    linie.push(`To pay: ${kwotaTxt(Math.round(doZaplaty * 100) / 100)}`);
-    if (platnosc.konto) linie.push(`• bank transfer: ${platnosc.odbiorca}${platnosc.adres ? ', ' + platnosc.adres : ''}, account ${platnosc.konto}`);
-    if (platnosc.blik) linie.push(`• BLIK (Polish mobile payment) to: ${platnosc.blik}`);
-    if (linkRevolut(platnosc.revolut)) linie.push(`• Revolut: ${linkRevolut(platnosc.revolut)}`);
-    linie.push('Please put the order number in the transfer title:', zam.id, '', 'Copy the order number and payment details with one tap:', linkPlatnosci(zam, doZaplaty, false, true));
+    linie.push(`${T.kopiuj}: ${linkPlatnosci(zam, zam.suma_eur, true, en)}`);
+  } else if (doZaplaty > 0.005) {
+    linie.push(T.doZaplaty(kwotaTxt(Math.round(doZaplaty * 100) / 100), false));
+    if (platnosc.blik) linie.push(`${T.blik}: ${platnosc.blik}`);
+    if (platnosc.konto) linie.push(`${T.konto}: ${platnosc.konto} (${platnosc.odbiorca})`);
+    if (linkRevolut(platnosc.revolut)) linie.push(`Revolut: ${linkRevolut(platnosc.revolut).replace('https://', '')}`);
+    linie.push(`${T.kopiuj}: ${linkPlatnosci(zam, doZaplaty, false, en, true)}`);
   }
-  linie.push('', 'Thank you! oneriver.pl');
+  linie.push('', T.dzieki);
   return linie.join('\n');
 }
 
 export function trescWiadomosci(zam, pozycje) {
-  if (jezykZamowienia(zam) === 'en') return trescEN(zam, pozycje);
-  const { platnosc } = ustawienia();
-  const eur = zam.waluta === 'EUR';
-  const linie = [`ONE RIVER – zamówienie ${zam.id}`, ''];
-  const prod = produkty(pozycje);
-  prod.slice(0, MAKS_POZYCJI).forEach(p => {
-    const ilosc = num(p.ilosc);
-    linie.push(eur ? `${p.nazwa}${ilosc === 1 ? '' : ' × ' + iloscTxt(ilosc)}` : `${p.nazwa}: ${ilosc === 1 ? '' : iloscTxt(ilosc) + ' × '}${kwotaTxt(num(p.cena))}`);
-  });
-  if (prod.length > MAKS_POZYCJI) linie.push(`…i jeszcze ${prod.length - MAKS_POZYCJI} poz.`);
-  if (zam.dostawa) {
-    const koszt = num(zam.koszt_dostawy);
-    linie.push(zam.oplaca_odbiorca === 'tak' ? `Dostawa – ${zam.dostawa}: koszt przesyłki płacisz przy odbiorze`
-      : eur ? `Dostawa – ${zam.dostawa}${koszt ? '' : ': gratis'}` : `Dostawa – ${zam.dostawa}: ${koszt ? kwotaTxt(koszt) : 'gratis'}`);
-    if (zam.adres_dostawy) linie.push(`${/paczkomat/i.test(zam.dostawa) ? 'Paczkomat' : 'Adres'}: ${String(zam.adres_dostawy).replace(/\s*\n\s*/g, ', ')}`);
-    if (zam.koszt_do_ustalenia === 'ustalono') linie.push('Koszt wysyłki wyceniliśmy indywidualnie. Jeśli go akceptujesz, opłać zamówienie – to będzie potwierdzenie. Jeśli nie, odpisz na tę wiadomość.');
-    if (zam.nr_przesylki) {
-      const przew = zam.przewoznik || 'InPost';
-      const link = linkSledzenia(zam.nr_przesylki, przew);
-      linie.push(`Nr przesyłki${przew === 'Inny' ? '' : ' ' + przew}: ${zam.nr_przesylki}`);
-      if (link) linie.push(`Śledzenie: ${link}`);
-      if (czyInPost(przew) && /@/.test(klient(zam.klient_id)?.email || '')) linie.push('Gdy paczka zostanie nadana w paczkomacie, wyślemy Ci e-mail.');
-    }
-  }
-  linie.push(`Razem: ${eur ? euroTxt(zam.suma_eur, false) : kwotaTxt(num(zam.suma_brutto))}`, '');
-
-  const pl = platnosciZamowienia(zam);
-  const zaplacone = pl.filter(p => p.zaplacone && p.kwota > 0);
-  const pobranie = pl.filter(p => !p.zaplacone && p.forma === 'Pobranie').reduce((a, p) => a + p.kwota, 0);
-  const doZaplaty = pl.filter(p => !p.zaplacone && p.forma !== 'Pobranie').reduce((a, p) => a + p.kwota, 0);
-  if (pobranie > 0.005) linie.push(`Płatność przy odbiorze (za pobraniem): ${kwotaTxt(Math.round(pobranie * 100) / 100)}${zam.oplaca_odbiorca === 'tak' ? ' + koszt przesyłki' : ''} – płacisz kurierowi lub listonoszowi.`);
-  if (zaplacone.length && !eur) linie.push(`Zapłacono: ${zaplacone.map(p => `${kwotaTxt(p.kwota)} ${wDopelniaczu(p.forma)}`).join(', ')}.`);
-  if (eur && doZaplatyPrzed(pl) <= 0.005) linie.push('Zapłacono – dziękujemy!');
-  if (doZaplaty > 0.005 && eur) {
-    linie.push(`Do zapłaty: ${euroTxt(zam.suma_eur, false)} – przelew w euro`);
-    if (platnosc.odbiorcaEur || platnosc.odbiorca) linie.push(`Odbiorca: ${platnosc.odbiorcaEur || platnosc.odbiorca}`);
-    if (platnosc.adres) linie.push(`Adres odbiorcy: ${platnosc.adres}`);
-    if (platnosc.kontoEur) linie.push(`IBAN: ${platnosc.kontoEur}`);
-    if (platnosc.swift) linie.push(`BIC/SWIFT: ${platnosc.swift}`);
-    linie.push('Prosimy wpisać w tytule przelewu numer zamówienia:', zam.id, '', 'Numer zamówienia i dane do przelewu skopiujesz jednym dotknięciem:', linkPlatnosci(zam, zam.suma_eur, true, false));
-  } else if (doZaplaty > 0.005) {
-    linie.push(`Do zapłaty: ${kwotaTxt(Math.round(doZaplaty * 100) / 100)}`);
-    if (platnosc.konto) linie.push(`• przelew: ${platnosc.odbiorca}${platnosc.adres ? ', ' + platnosc.adres : ''}, nr konta ${platnosc.konto}`);
-    if (platnosc.blik) linie.push(`• BLIK na telefon: ${platnosc.blik}`);
-    if (linkRevolut(platnosc.revolut)) linie.push(`• Revolut: ${linkRevolut(platnosc.revolut)}`);
-    linie.push('Prosimy wpisać w tytule przelewu numer zamówienia:', zam.id + (krotkiNumer(zam.id) !== String(zam.id) ? ` (wystarczy samo ${krotkiNumer(zam.id)})` : ''), '', 'Numer zamówienia i dane do płatności skopiujesz jednym dotknięciem:', linkPlatnosci(zam, doZaplaty, false, false));
-  }
-  linie.push('', 'Dziękujemy! oneriver.pl');
-  return linie.join('\n');
+  return tresc(zam, pozycje, jezykZamowienia(zam) === 'en');
 }
 
 const ios = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);

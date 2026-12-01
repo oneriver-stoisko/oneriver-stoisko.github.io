@@ -1,10 +1,10 @@
 // Ekran „Sklep” (#sklep): link do formularza zamówień dla klientów, katalog produktów,
 // grupy cenowe (np. Hurt −30%) i cennik wysyłek.
 
-import { $, esc, kwotaTxt, num, liczba, liczbaNaTekst, uuid, toast, okno } from './util.js';
-import { dane, wczytaj, aktywny, kategorieFormularza, ustawienieTekst } from './dane.js';
-import { GRUPY_SPOZA, kartotekaSpoza } from './konfiguracja.js';
-import { trescEpp, naCp1250, FIRMA_INCO } from './epp.js';
+import { $, esc, kwotaTxt, num, liczba, liczbaNaTekst, uuid, toast, okno, dataLok } from './util.js';
+import { dane, wczytaj, aktywny, kategorieFormularza, ustawienieTekst, pozycjeZamowienia } from './dane.js';
+import { GRUPY_SPOZA, kartotekaSpoza, MAGAZYNY, STATUSY, czyTransport } from './konfiguracja.js';
+import { trescEppMM, naCp1250, FIRMA_INCO } from './epp.js';
 import { pobierzPlik } from './eksport-epp.js';
 import { ADRES_FORMULARZA, PRZYKLADOWE_WYSYLKI, TRANSPORT_DOMYSLNY, SYMBOL_TRANSPORTU, KOLEJNOSC_KATEGORII, ZASIEGI, JEZYKI_FORMULARZA } from './konfiguracja.js';
 import { wywolaj, ustawienia, wersjaApi } from './api.js';
@@ -49,7 +49,27 @@ function htmlGrup() {
     </form>`;
 }
 
+/** Zamówienia (nieanulowane) z pozycjami spoza cennika bez grupy – do poprawienia przed eksportem do Subiekta. */
+function zamowieniaBezGrupy() {
+  return dane.zamowienia.filter(z => z.status !== STATUSY.anulowane)
+    .map(z => ({ z, poz: pozycjeZamowienia(z.id).filter(p => !String(p.symbol || '').trim() && !czyTransport(p.symbol)) }))
+    .filter(x => x.poz.length);
+}
+
+/** Plik EPP: kartoteki zbiorcze (towary, cena 0) + PW z ilością na wybrany magazyn. */
+function plikPwSpoza(magazyn, ilosc) {
+  const podmiot = magazyn === 'ONE' ? 'OFI' : 'INCO';
+  const nazwy = { INC: 'Glowny', GR: 'Grazanka', ONE: 'Glowny' };
+  const firma = { ...FIRMA_INCO, ...(podmiot === 'OFI' ? { symbol: 'OFI', nazwa: 'OFI_OneRiver' } : {}), magazyn, magazynNazwa: nazwy[magazyn] || magazyn, magazynOpis: nazwy[magazyn] || magazyn };
+  const data = dataLok();
+  const pozycje = GRUPY_SPOZA.map(g => ({ ...kartotekaSpoza(g, podmiot), ilosc }));
+  const tresc = trescEppMM(firma, [{ typ: 'PW', numer: 1, pelnyNumer: `PW SPOZA ${magazyn} ${data}`, data, wystawca: ustawienia().kto || 'Stoisko',
+    podtytul: 'Kartoteki spoza cennika', uwagi: `Stan poczatkowy kartotek spoza cennika (${podmiot}, magazyn ${magazyn})`, pozycje }]);
+  pobierzPlik(`Kartoteki_spoza_cennika_${podmiot}_PW_${magazyn}.epp`, naCp1250(tresc));
+}
+
 function render() {
+  const bezGrupy = zamowieniaBezGrupy();
   const kat = dane.cennik.length;
   const produktow = dane.produkty.length;
   const zZdj = dane.produkty.filter(p => p.zdjecie).length;
@@ -108,14 +128,23 @@ function render() {
       <div class="przyciski"><button type="button" data-akcja="odswiez-katalog">Odśwież katalog teraz</button></div>
     </article>
 
-    <article class="panel" id="kartoteki-spoza">
+    <article class="panel${bezGrupy.length ? ' wyroznij' : ''}" id="kartoteki-spoza">
       <h2>Kartoteki spoza cennika (Subiekt)</h2>
-      <p>Produkt, którego nie ma w cenniku, sprzedajesz jako „+ Pozycja spoza cennika”: wybierasz grupę, wpisujesz nazwę i cenę.
-        Na paragonie w Subiekcie trafia na kartotekę zbiorczą tej grupy, a nazwa i uwaga – do uwag paragonu.</p>
-      <p class="podpowiedz">${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'INCO').symbol)).join(' · ')}<br>
-        Kartoteki to usługi z ceną 0 (bez stanów). Wczytaj plik raz w Subiekcie danej firmy – tak jak paragony (Operacje → Odbierz z… → Plik EDI++).</p>
-      <div class="przyciski"><button type="button" data-akcja="kartoteki-spoza" data-podmiot="INCO">⬇︎ Plik EPP – INCO</button>
-        <button type="button" class="drugorzedny" data-akcja="kartoteki-spoza" data-podmiot="OFI">⬇︎ Plik EPP – OFI</button></div>
+      <p>Produkt spoza cennika sprzedajesz jako „+ Pozycja spoza cennika” (grupa, nazwa, cena). Na paragonie trafia na kartotekę grupy –
+        ${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'INCO').symbol)).join(', ')} – a nazwa i uwaga do uwag paragonu.</p>
+      <form data-forma="pw-spoza" class="edycja-wiersza">
+        <div class="spoza-rzad">
+          <label class="pole"><span class="etykieta">Magazyn</span><select name="magazyn">${MAGAZYNY.map(([m, n]) => `<option value="${m}">${esc(n)}</option>`).join('')}</select></label>
+          <label class="pole"><span class="etykieta">Ilość każdej kartoteki</span><input name="ilosc" inputmode="numeric" value="1000"></label>
+        </div>
+        <div class="przyciski"><button type="submit">⬇︎ Pobierz plik EPP (kartoteki + PW)</button></div>
+      </form>
+      <p class="podpowiedz">Plik zakłada kartoteki (towary, cena 0, właściwe grupy) i dokument PW z podaną ilością na wybrany magazyn.
+        Wczytaj go w Subiekcie danej firmy (Operacje → Odbierz z… → Plik EDI++). Magazyn ONE to plik dla OFI.</p>
+      ${bezGrupy.length ? `<h3>Zamówienia z pozycjami bez grupy (${bezGrupy.length})</h3>
+        <p class="podpowiedz">Bez grupy nie da się ich wysłać do Subiekta. Otwórz, wybierz grupę przy pozycji i zapisz.</p>
+        <ul class="lista-spoza">${bezGrupy.map(({ z, poz }) => `<li><a href="#edytuj/${encodeURIComponent(z.id)}"><b>${esc(z.id)}</b> · ${esc(String(z.data || '').slice(0, 10))}</a>
+          <small>${poz.map(p => esc(p.nazwa || '(bez nazwy)')).join(', ')}</small></li>`).join('')}</ul>` : ''}
     </article>
 
     <article class="panel">
@@ -152,6 +181,13 @@ function kwotaZPola(v) {
 
 async function submit(form) {
   const f = form.elements;
+  if (form.dataset.forma === 'pw-spoza') {
+    const n = Math.round(liczba(f.ilosc.value));
+    if (!(n > 0)) { toast('Wpisz ilość.', 'blad'); return; }
+    plikPwSpoza(f.magazyn.value, n);
+    toast(`Pobrano plik: ${GRUPY_SPOZA.length} kartotek po ${n} szt. na magazyn ${f.magazyn.value}.`, 'ok');
+    return;
+  }
   if (form.dataset.forma === 'transport') {
     const k = kwotaZPola(f.kwota.value);
     if (k === '' || Number.isNaN(k)) return toast('Wpisz kwotę transportu.', 'blad');
@@ -193,13 +229,6 @@ async function klik(e) {
   const b = e.target.closest('[data-akcja]');
   if (!b) return;
   const akcja = b.dataset.akcja;
-  if (akcja === 'kartoteki-spoza') {
-    const podmiot = b.dataset.podmiot === 'OFI' ? 'OFI' : 'INCO';
-    const firma = podmiot === 'OFI' ? { ...FIRMA_INCO, symbol: 'OFI', nazwa: 'OFI_OneRiver', magazyn: 'ONE', magazynNazwa: 'Główny' } : FIRMA_INCO;
-    pobierzPlik(`Kartoteki_spoza_cennika_${podmiot}.epp`, naCp1250(trescEpp(firma, [], new Date(), 1250, GRUPY_SPOZA.map(g => kartotekaSpoza(g, podmiot)))));
-    toast(`Pobrano plik z ${GRUPY_SPOZA.length} kartotekami ${podmiot}.`, 'ok');
-    return;
-  }
   if (akcja === 'kopiuj-formularz') {
     const link = ADRES_FORMULARZA + (b.dataset.lang ? '#lang=' + b.dataset.lang : '');
     try { await navigator.clipboard.writeText(link); toast('Skopiowano link do formularza.', 'ok'); } catch { toast(link, '', 8000); }
