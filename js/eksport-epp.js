@@ -4,7 +4,7 @@
 import { dane, liczbaZamowienia, klient, pozycjeZamowienia, produktSymbolu, telefonE164 } from './dane.js';
 import { platnosciZamowienia } from './wiadomosc.js';
 import { ustawienia } from './api.js';
-import { czyTransport, SYMBOL_TRANSPORTU, STATUSY, magazynZam } from './konfiguracja.js';
+import { czyTransport, SYMBOL_TRANSPORTU, STATUSY, magazynZam, grupaSymbolu, kartotekaSpoza } from './konfiguracja.js';
 import { trescEpp, naCp1250, FIRMA_INCO } from './epp.js';
 import { num, dataLok } from './util.js';
 import * as sync from './sync.js';
@@ -33,12 +33,15 @@ export function dokumentZamowienia(z) {
   const poz = pozycjeZamowienia(z.id);
   if (!poz.length) return { blad: `${z.id}: brak pozycji.` };
   const bezSymbolu = poz.filter(p => !String(p.symbol || '').trim());
-  if (bezSymbolu.length) return { blad: `${z.id}: pozycja spoza cennika („${bezSymbolu[0].nazwa}”) – dodaj ten paragon w Subiekcie ręcznie.` };
+  if (bezSymbolu.length) return { blad: `${z.id}: pozycja spoza cennika („${bezSymbolu[0].nazwa}”) bez grupy – otwórz zamówienie, Edytuj i wybierz grupę w Subiekcie.` };
+  const podmiotZ = String(z.podmiot || 'INCO').toUpperCase() === 'OFI' ? 'OFI' : 'INCO';
 
   const pozycje = poz.map(p => {
     const ilosc = num(p.ilosc) || 1;
     const cena = Math.round((num(p.wartosc) / ilosc || num(p.cena)) * 100) / 100;
     if (czyTransport(p.symbol)) return { symbol: SYMBOL_TRANSPORTU, nazwa: 'Transport', typ: 'usługa', jm: 'szt.', ilosc, cena, vat: VAT, cenaCennik: cena };
+    const g = grupaSymbolu(p.symbol);
+    if (g) return { ...kartotekaSpoza(g, podmiotZ), ilosc, cena, vat: VAT };   // kartoteka zbiorcza, cena z paragonu
     const k = produktSymbolu(p.symbol);
     return { symbol: String(p.symbol), nazwa: k?.nazwa || p.nazwa, typ: k?.rodzaj || 'towar', grupa: k?.grupa || '', jm: p.jm || k?.jm || 'szt.',
       ilosc, cena, vat: VAT, cenaCennik: num(p.cena_cennik) || k?.cena || cena };
@@ -55,7 +58,8 @@ export function dokumentZamowienia(z) {
   const kontrahent = kl ? { symbol: symbolKontrahenta(kl), nazwa: kl.nazwa || telefonE164(kl.telefon) || 'Klient Stoiska',
     telefon: kl.telefon || '', email: kl.email || '', ...adres(kl) } : null;
   const data = new Date(String(z.data || dataLok()).slice(0, 10) + 'T12:00:00');
-  const uwagi = [`Stoisko ${z.id}`, z.wydarzenie, z.nr_przesylki ? `${z.przewoznik || 'InPost'} ${z.nr_przesylki}` : '', z.oplaca_odbiorca === 'tak' ? 'przesylke oplaca odbiorca' : '', opisPl].filter(Boolean).join(' - ');
+  const spoza = poz.filter(p => grupaSymbolu(p.symbol)).map(p => `${p.nazwa}${num(p.ilosc) !== 1 ? ' x' + num(p.ilosc) : ''} ${num(p.wartosc).toFixed(2)}${p.uwagi ? ' (' + p.uwagi + ')' : ''}`);
+  const uwagi = [`Stoisko ${z.id}`, spoza.length ? 'spoza cennika: ' + spoza.join('; ') : '', z.wydarzenie, z.nr_przesylki ? `${z.przewoznik || 'InPost'} ${z.nr_przesylki}` : '', z.oplaca_odbiorca === 'tak' ? 'przesylke oplaca odbiorca' : '', opisPl].filter(Boolean).join(' - ');
 
   return { dokument: {
     numer: liczbaZamowienia(z.id) || 1, pelnyNumer: String(z.id), numerZamowienia: String(z.id), data,
@@ -64,7 +68,7 @@ export function dokumentZamowienia(z) {
   }, podmiot: String(z.podmiot || 'INCO').toUpperCase() === 'OFI' ? 'OFI' : 'INCO', magazyn: magazynZam(z) };
 }
 
-function pobierzPlik(nazwa, bajty) {
+export function pobierzPlik(nazwa, bajty) {
   const url = URL.createObjectURL(new Blob([bajty], { type: 'application/octet-stream' }));
   const a = document.createElement('a');
   a.href = url; a.download = nazwa; a.style.display = 'none';

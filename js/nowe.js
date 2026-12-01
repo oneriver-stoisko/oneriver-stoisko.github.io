@@ -13,7 +13,7 @@ import { FORMY, POBRANIE, STATUSY, OSOBY_WYSYLKI, SYMBOL_TRANSPORTU, TRANSPORT_D
 import { rozpoznaj } from './inpost.js';
 import * as sync from './sync.js';
 import { linkPlatnosci } from './wiadomosc.js';
-import { linkRevolut } from './konfiguracja.js';
+import { linkRevolut, GRUPY_SPOZA, grupaSpoza, symbolSpoza, grupaSymbolu } from './konfiguracja.js';
 
 // ───────────────────────── etapy na telefonie ─────────────────────────
 // Na telefonie zamówienie przechodzi się krokami (jak u Grażynki); na komputerze i tablecie w poziomie zostaje układ w dwóch kolumnach.
@@ -320,6 +320,10 @@ function htmlPozycji(p) {
           placeholder="${p.symbol ? esc(liczbaNaTekst(cenaBazowa(p))) : '0,00'}"></label>
       <b class="poz-wartosc">${isFinite(w) ? esc(kwotaTxt(w)) : '—'}</b>
     </div>
+    ${p.symbol ? '' : `<div class="poz-spoza">
+      <label><span>Grupa w Subiekcie</span><select data-pole="spoza"${p.spoza ? '' : ' class="brak"'}>${p.spoza ? '' : '<option value="">– wybierz –</option>'}${GRUPY_SPOZA.map(g =>
+        `<option value="${g.k}"${g.k === p.spoza ? ' selected' : ''}>${esc(g.k + ' ' + g.nazwa)}</option>`).join('')}</select></label>
+      <label><span>Uwaga</span><input data-pole="uwaga" value="${esc(p.uwaga || '')}" placeholder="np. kolor, rozmiar, od kogo" autocomplete="off"></label></div>`}
     <small class="poz-rabat${!isFinite(c) && p.cenaTxt ? ' blad' : ''}">${!isFinite(c) && p.cenaTxt ? 'Nieprawidłowa cena' : esc(opisRabatu(p))}</small>
   </li>`;
 }
@@ -674,6 +678,8 @@ function wejscie(e) {
     if (pole === 'ilosc') p.iloscTxt = v;
     if (pole === 'cena') p.cenaTxt = v;
     if (pole === 'nazwa') p.nazwa = v;
+    if (pole === 'uwaga') p.uwaga = v;
+    if (pole === 'spoza') { p.spoza = v; p.grupa = grupaSpoza(v)?.nazwa || ''; e.target.classList.toggle('brak', !v); }
     odswiezPozycje(li, p);
   }
   zachowaj();
@@ -699,6 +705,36 @@ function zmiana(e) {
   if (!p || !/%/.test(p.cenaTxt || '')) return;
   const c = cena(p);
   if (isFinite(c)) { p.cenaTxt = liczbaNaTekst(c); e.target.value = p.cenaTxt; odswiezPozycje(li, p); zachowaj(); }
+}
+
+/** Pozycja spoza cennika: od razu okno z grupą (kartoteka zbiorcza w Subiekcie), nazwą, ceną, ilością i uwagą. */
+let ostatniaGrupaSpoza = '';
+async function dodajSpoza(w = {}) {
+  const g = w.spoza ?? ostatniaGrupaSpoza;
+  const html = `<div class="spoza-okno">
+    <label class="pole"><span class="etykieta">Grupa w Subiekcie</span>
+      <select name="spoza">${g ? '' : '<option value="">– wybierz –</option>'}${GRUPY_SPOZA.map(x => `<option value="${x.k}"${x.k === g ? ' selected' : ''}>${esc(x.k + ' ' + x.nazwa)}</option>`).join('')}</select></label>
+    <label class="pole"><span class="etykieta">Nazwa produktu</span><input name="nazwa" value="${esc(w.nazwa || '')}" autocomplete="off" placeholder="np. Kolczyki z piór"></label>
+    <div class="spoza-rzad">
+      <label class="pole"><span class="etykieta">Cena szt. (zł)</span><input name="cena" inputmode="decimal" value="${esc(w.cena || '')}" autocomplete="off" placeholder="0,00"></label>
+      <label class="pole"><span class="etykieta">Ilość</span><input name="ilosc" inputmode="decimal" value="${esc(w.ilosc || '1')}" autocomplete="off"></label>
+    </div>
+    <label class="pole"><span class="etykieta">Uwaga (opcjonalnie)</span><input name="uwaga" value="${esc(w.uwaga || '')}" autocomplete="off" placeholder="np. kolor, rozmiar, od kogo"></label>
+    ${w.blad ? `<p class="komunikat blad">${esc(w.blad)}</p>` : '<p class="podpowiedz">Na paragonie w Subiekcie: kartoteka zbiorcza grupy z tą ceną; nazwa i uwaga trafią do uwag paragonu.</p>'}
+  </div>`;
+  const ok = await okno('Pozycja spoza cennika', html, [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Dodaj', wartosc: true, klasa: 'glowny' }]);
+  const f = $('#okno form');
+  const v = n => String(f?.elements[n]?.value || '').trim();
+  const dane = { spoza: v('spoza'), nazwa: v('nazwa'), cena: v('cena'), ilosc: v('ilosc') || '1', uwaga: v('uwaga') };
+  if (!ok) return;
+  const c = liczba(dane.cena), n = liczba(dane.ilosc);
+  const blad = !dane.spoza ? 'Wybierz grupę.' : !dane.nazwa ? 'Wpisz nazwę produktu.' : !(isFinite(c) && c >= 0 && dane.cena) ? 'Wpisz cenę.' : !(n > 0) ? 'Sprawdź ilość.' : '';
+  if (blad) { dodajSpoza({ ...dane, blad }); return; }
+  ostatniaGrupaSpoza = dane.spoza;
+  s.koszyk.push({ k: uuid(), symbol: '', spoza: dane.spoza, nazwa: dane.nazwa, grupa: grupaSpoza(dane.spoza)?.nazwa || '', jm: 'szt.', cena_cennik: '',
+    iloscTxt: liczbaNaTekst(n), cenaTxt: liczbaNaTekst(c), uwaga: dane.uwaga });
+  odswiezKoszyk(); zachowaj();
+  toast(`Dodano: ${dane.nazwa} – ${kwotaTxt(zaokr(c * n))}`, 'ok', 2500);
 }
 
 function dodaj(symbol) {
@@ -775,9 +811,7 @@ async function klik(e) {
     $$('.grupy .chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.grupa === s.grupa)));
     odswiezWyniki();
   } else if (akcja === 'spoza') {
-    s.koszyk.push({ k: uuid(), symbol: '', nazwa: '', grupa: '', jm: 'szt.', cena_cennik: '', iloscTxt: '1', cenaTxt: '' });
-    odswiezKoszyk();
-    $(`li[data-k="${s.koszyk[s.koszyk.length - 1].k}"] [data-pole="nazwa"]`)?.focus();
+    dodajSpoza();
   } else if (akcja === 'usun' && b.closest('.platnosc')) {
     // obsługiwane niżej jako usun-platnosc
   } else if (akcja === 'usun' || akcja === 'minus' || akcja === 'plus') {
@@ -849,7 +883,8 @@ function zaladujDoEdycji(id) {
   s = {
     ...pusty(), tryb: 'edycja', edytowane: z.id, typ: z.typ === 'wysylka' || trans || z.dostawa ? 'wysylka' : 'miejsce',
     koszyk: poz.filter(p => !czyTransport(p.symbol)).map(p => ({
-      k: uuid(), posId: p.id, symbol: p.symbol || '', nazwa: p.nazwa, grupa: p.kategoria || '', jm: p.jm || 'szt.',
+      k: uuid(), posId: p.id, ...(grupaSymbolu(p.symbol) ? { symbol: '', spoza: grupaSymbolu(p.symbol).k } : { symbol: p.symbol || '' }), uwaga: p.uwagi || '',
+      nazwa: p.nazwa, grupa: p.kategoria || '', jm: p.jm || 'szt.',
       cena_cennik: p.cena_cennik === '' ? '' : num(p.cena_cennik), iloscTxt: liczbaNaTekst(num(p.ilosc)),
       cenaTxt: p.symbol && p.cena_cennik !== '' && num(p.cena) === cenaKlienta(k, p.symbol, num(p.cena_cennik)) ? '' : liczbaNaTekst(num(p.cena)),
     })),
@@ -871,6 +906,7 @@ function sprawdz(kanal) {
   if (!s.koszyk.length) return 'Dodaj przynajmniej jeden produkt.';
   for (const p of s.koszyk) {
     if (!String(p.nazwa || '').trim()) return 'Wpisz nazwę pozycji spoza cennika.';
+    if (!p.symbol && !p.spoza) return `Wybierz grupę w Subiekcie dla „${String(p.nazwa).trim()}” (pozycja spoza cennika).`;
     if (!(ilosc(p) > 0)) return `Sprawdź ilość: ${p.nazwa}.`;
     if (!isFinite(cena(p)) || cena(p) < 0) return `Sprawdź cenę: ${p.nazwa}.`;
   }
@@ -938,7 +974,8 @@ async function zapiszStan() {
     const wierszPoz = (id, p) => {
       const c = cena(p);
       const cennik = p.cena_cennik === '' ? '' : num(p.cena_cennik);
-      return { id, zamowienie_id: numer, symbol: p.symbol, nazwa: String(p.nazwa).trim(), kategoria: p.grupa || '', podkategoria: '',
+      return { id, zamowienie_id: numer, symbol: p.symbol || symbolSpoza(p.spoza, stare?.podmiot || u.podmiot), nazwa: String(p.nazwa).trim(),
+        kategoria: p.grupa || '', podkategoria: '', uwagi: p.symbol ? '' : String(p.uwaga || '').trim(),
         ilosc: ilosc(p), jm: p.jm || 'szt.', cena_cennik: cennik, cena: c, cena_reczna: cennik === '' || Math.abs(cennik - c) >= 0.005,
         wartosc: wartosc(p), status: '' };
     };

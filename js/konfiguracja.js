@@ -1,7 +1,7 @@
 // Stałe aplikacji stoiska. Dane do płatności są domyślne dla wszystkich urządzeń;
 // na danym urządzeniu można je zmienić w Ustawieniach.
 
-export const WERSJA = '0.24.0';
+export const WERSJA = '0.25.0';
 
 // Stoisko ma własny adres (osobna „strona” dla telefonu – inaczej Chrome na Androidzie myli je z Finansami).
 export const ADRES_STOISKA = 'https://oneriver-stoisko.github.io/';
@@ -12,6 +12,31 @@ export const SYMBOL_TRANSPORTU = 'TRAN';
 // Starsze zamówienia (do 0.4.5) miały transport pod symbolem TRANS.
 export const czyTransport = symbol => symbol === 'TRAN' || symbol === 'TRANS';
 export const TRANSPORT_DOMYSLNY = 12;
+
+/**
+ * Pozycje spoza cennika → kartoteki zbiorcze w Subiekcie, po jednej na grupę: INCO_01_RAPE, INCO_03_BIZUTERIA…
+ * (OFI_… w pliku OFI). W Subiekcie to usługa z ceną 0 – bez stanów magazynowych; prawdziwa cena idzie na paragonie,
+ * a nazwa wpisana przy sprzedaży i uwaga – w uwagach paragonu. „grupa” = nazwa grupy w Subiekcie (różni się w INCO i OFI).
+ */
+export const GRUPY_SPOZA = [
+  { k: '01', sym: 'RAPE', nazwa: 'Rapé', grupa: { INCO: '01_Rape', OFI: 'RAPE' } },
+  { k: '02', sym: 'AKC_RAPE', nazwa: 'Akcesoria do rapé', grupa: { INCO: '02_Akc. do Rape', OFI: '02_Akc. do Rape' } },
+  { k: '03', sym: 'BIZUTERIA', nazwa: 'Biżuteria', grupa: { INCO: '03_Bizuteria', OFI: '03_Bizuteria' } },
+  { k: '04', sym: 'WYSTROJ', nazwa: 'Wystrój wnętrz', grupa: { INCO: '04_ Wystroj wnetrz', OFI: '04_Wystroj wnetrz' } },
+  { k: '05', sym: 'INSTRUMENTY', nazwa: 'Instrumenty', grupa: { INCO: '05_Instrumenty', OFI: '05_Instrumenty' } },
+  { k: '06', sym: 'ODZIEZ', nazwa: 'Odzież', grupa: { INCO: '06_Odziez', OFI: '06_Odziez' } },
+  { k: '07', sym: 'ZIELARNIA', nazwa: 'Zielarnia i olejki', grupa: { INCO: 'PLYNY I ZIELARNIA', OFI: 'PLYNY I ZIELARNIA' } },
+  { k: '08', sym: 'INNE', nazwa: 'Inne', grupa: { INCO: 'Podstawowa', OFI: 'Podstawowa' } },
+];
+const podmiotSpoza = p => (String(p || '').toUpperCase() === 'OFI' ? 'OFI' : 'INCO');
+export const grupaSpoza = k => GRUPY_SPOZA.find(g => g.k === String(k || ''));
+/** Symbol kartoteki zbiorczej, np. INCO_03_BIZUTERIA. */
+export const symbolSpoza = (k, podmiot) => { const g = grupaSpoza(k); return g ? `${podmiotSpoza(podmiot)}_${g.k}_${g.sym}` : ''; };
+/** Grupa z symbolu kartoteki zbiorczej (INCO_03_BIZUTERIA → Biżuteria) albo null. */
+export const grupaSymbolu = symbol => { const m = /^(INCO|OFI)_(\d\d)_/.exec(String(symbol || '')); return m ? grupaSpoza(m[2]) || null : null; };
+/** Kartoteka zbiorcza do pliku EPP (nazwa w Subiekcie, grupa podmiotu, cena 0). */
+export const kartotekaSpoza = (g, podmiot) => ({ symbol: symbolSpoza(g.k, podmiot), nazwa: `${g.nazwa} – spoza cennika`, typ: 'usługa',
+  grupa: g.grupa[podmiotSpoza(podmiot)], jm: 'szt.', vat: 23, cena: 0, cenaCennik: 0 });
 
 // Publiczny formularz zamówień dla klientów (link do wysłania klientowi).
 export const ADRES_FORMULARZA = 'https://oneriver-stoisko.github.io/zamow/';

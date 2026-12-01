@@ -50,7 +50,7 @@ export const TYP_TOWARU = { towar: 1, 'usługa': 2, usluga: 2, komplet: 8 };
  *    pozycje: [{ symbol, nazwa, typ: 'towar'|'usługa'|'komplet', jm, ilosc, cena (brutto za szt.), vat, cenaCennik }] }]
  * Płatności w nagłówku: pole 34 forma płatności (reszta z terminem), 36 gotówka przy odbiorze, 56/57 karta.
  */
-export function trescEpp(firma, dokumenty, teraz = new Date(), stronaKodowa = 1250) {
+export function trescEpp(firma, dokumenty, teraz = new Date(), stronaKodowa = 1250, samekartoteki = []) {
   const L = [];
   const sekcja = (naglowek, wiersze) => { L.push('[NAGLOWEK]', naglowek, '', '[ZAWARTOSC]', ...wiersze, ''); };
 
@@ -59,6 +59,8 @@ export function trescEpp(firma, dokumenty, teraz = new Date(), stronaKodowa = 12
     T('Polska'), T('PL'), '', 0]), '');
 
   const towary = new Map(), kontrahenci = new Map();
+  // same kartoteki (bez dokumentów) – np. kartoteki zbiorcze „spoza cennika”: [{ symbol, nazwa, typ, grupa, jm, vat, cenaCennik }]
+  samekartoteki.forEach(p => towary.set(p.symbol, { ...p, typNr: TYP_TOWARU[p.typ] || 1 }));
   for (const d of dokumenty) {
     const pelny = d.pelnyNumer || (d.rozszerzenie ? `${d.numer}/${d.rozszerzenie}/${new Date(d.data).getFullYear()}` : `${d.numer}/${new Date(d.data).getFullYear()}`);
     d._pelny = pelny;

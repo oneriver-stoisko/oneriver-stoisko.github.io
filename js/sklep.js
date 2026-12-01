@@ -3,6 +3,9 @@
 
 import { $, esc, kwotaTxt, num, liczba, liczbaNaTekst, uuid, toast, okno } from './util.js';
 import { dane, wczytaj, aktywny, kategorieFormularza, ustawienieTekst } from './dane.js';
+import { GRUPY_SPOZA, kartotekaSpoza } from './konfiguracja.js';
+import { trescEpp, naCp1250, FIRMA_INCO } from './epp.js';
+import { pobierzPlik } from './eksport-epp.js';
 import { ADRES_FORMULARZA, PRZYKLADOWE_WYSYLKI, TRANSPORT_DOMYSLNY, SYMBOL_TRANSPORTU, KOLEJNOSC_KATEGORII, ZASIEGI, JEZYKI_FORMULARZA } from './konfiguracja.js';
 import { wywolaj, ustawienia, wersjaApi } from './api.js';
 import * as sync from './sync.js';
@@ -105,6 +108,16 @@ function render() {
       <div class="przyciski"><button type="button" data-akcja="odswiez-katalog">Odśwież katalog teraz</button></div>
     </article>
 
+    <article class="panel" id="kartoteki-spoza">
+      <h2>Kartoteki spoza cennika (Subiekt)</h2>
+      <p>Produkt, którego nie ma w cenniku, sprzedajesz jako „+ Pozycja spoza cennika”: wybierasz grupę, wpisujesz nazwę i cenę.
+        Na paragonie w Subiekcie trafia na kartotekę zbiorczą tej grupy, a nazwa i uwaga – do uwag paragonu.</p>
+      <p class="podpowiedz">${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'INCO').symbol)).join(' · ')}<br>
+        Kartoteki to usługi z ceną 0 (bez stanów). Wczytaj plik raz w Subiekcie danej firmy – tak jak paragony (Operacje → Odbierz z… → Plik EDI++).</p>
+      <div class="przyciski"><button type="button" data-akcja="kartoteki-spoza" data-podmiot="INCO">⬇︎ Plik EPP – INCO</button>
+        <button type="button" class="drugorzedny" data-akcja="kartoteki-spoza" data-podmiot="OFI">⬇︎ Plik EPP – OFI</button></div>
+    </article>
+
     <article class="panel">
       <h2>Grupy cenowe</h2>
       <p class="podpowiedz">Rabat grupy działa na cały katalog. Klientowi przypisujesz grupę w jego karcie; tam też ustawisz własny rabat albo ceny specjalne na wybrane produkty.</p>
@@ -180,6 +193,13 @@ async function klik(e) {
   const b = e.target.closest('[data-akcja]');
   if (!b) return;
   const akcja = b.dataset.akcja;
+  if (akcja === 'kartoteki-spoza') {
+    const podmiot = b.dataset.podmiot === 'OFI' ? 'OFI' : 'INCO';
+    const firma = podmiot === 'OFI' ? { ...FIRMA_INCO, symbol: 'OFI', nazwa: 'OFI_OneRiver', magazyn: 'ONE', magazynNazwa: 'Główny' } : FIRMA_INCO;
+    pobierzPlik(`Kartoteki_spoza_cennika_${podmiot}.epp`, naCp1250(trescEpp(firma, [], new Date(), 1250, GRUPY_SPOZA.map(g => kartotekaSpoza(g, podmiot)))));
+    toast(`Pobrano plik z ${GRUPY_SPOZA.length} kartotekami ${podmiot}.`, 'ok');
+    return;
+  }
   if (akcja === 'kopiuj-formularz') {
     const link = ADRES_FORMULARZA + (b.dataset.lang ? '#lang=' + b.dataset.lang : '');
     try { await navigator.clipboard.writeText(link); toast('Skopiowano link do formularza.', 'ok'); } catch { toast(link, '', 8000); }
