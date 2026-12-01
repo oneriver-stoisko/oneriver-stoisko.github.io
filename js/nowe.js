@@ -6,7 +6,7 @@
 
 import { $, $$, esc, zaokr, kwotaTxt, iloscTxt, liczba, liczbaNaTekst, uuid, dataLok, toast, num, odmiana, okno } from './util.js';
 import { htmlPodpowiedzi } from './podpowiedzi.js';
-import { dane, wczytaj, szukajProduktow, klientPoNazwie, kluczNazwy, nastepnyNumer, zapamietajNumer, klientPoTelefonie, telefonE164, klient as klientId,
+import { dane, wczytaj, szukajProduktow, klientPoNazwie, kluczNazwy, nastepnyNumer, krotkiNumer, zapamietajNumer, klientPoTelefonie, telefonE164, klient as klientId,
   produktSymbolu, cenaKlienta, opisCenKlienta, zamowienie, pozycjeZamowienia, ustawienieTekst } from './dane.js';
 import { ustawienia, gotowe, wywolaj } from './api.js';
 import { FORMY, POBRANIE, STATUSY, OSOBY_WYSYLKI, SYMBOL_TRANSPORTU, TRANSPORT_DOMYSLNY, czyTransport, symbolMagazynu, MAGAZYNY, PRZEWOZNICY, MIEDZYNARODOWY, czyInPost } from './konfiguracja.js';
@@ -120,7 +120,7 @@ async function pokazQrPlatnosci() {
   const strona = linkPlatnosci({ id: numer }, zamEur ? doZaplatyEur : doZaplaty, zamEur, zamEur, true);
   const euroTxt = v => v.toFixed(2).replace('.', ',') + ' €';
   const html = `<div class="qr-platnosc">
-    <p class="qr-kwota">${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(doZaplaty))}<small>zamówienie ${esc(numer)}${!zamEur && isFinite(doZaplatyEur) ? ` · ≈ ${esc(euroTxt(doZaplatyEur))}` : ''}</small></p>
+    <p class="qr-kwota">${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(doZaplaty))}<small>zamówienie ${esc(numer)}${krotkiNumer(numer) !== numer ? ` · w tytule wystarczy <b>${esc(krotkiNumer(numer))}</b>` : ''}${!zamEur && isFinite(doZaplatyEur) ? ` · ≈ ${esc(euroTxt(doZaplatyEur))}` : ''}</small></p>
     <div class="chipy male qr-zakladki">
       ${przelew ? `<button type="button" class="chip" data-qr="bank" aria-pressed="${start === 'bank'}">Polski bank</button>` : ''}
       ${sepa ? `<button type="button" class="chip" data-qr="sepa" aria-pressed="${start === 'sepa'}">Bank zagraniczny (SEPA €)</button>` : ''}
@@ -136,7 +136,7 @@ async function pokazQrPlatnosci() {
       <p>Klient skanuje kod <b>aparatem telefonu</b> – otworzy się strona ${zamEur ? 'po angielsku z IBAN-em, BIC-iem' : `z numerem do BLIK-a${platnosc.blik ? ` (${esc(platnosc.blik)})` : ''}, numerem konta`}, kwotą i tytułem do skopiowania jednym dotknięciem.</p></div>
     ${revolut ? `<div class="qr-kod" data-qr-kod="revolut" ${start === 'revolut' ? '' : 'hidden'}>${svgQr(qr, revolut, 'L')}
       <p class="qr-link">kod prowadzi do: <a href="${esc(revolut)}" target="_blank" rel="noopener">${esc(revolut.replace('https://', ''))}</a></p>
-      <p class="qr-opis-revolut">W opisie płatności wpisz:<b>${esc(numer)}</b></p>
+      <p class="qr-opis-revolut">W opisie płatności wpisz:<b>${esc(krotkiNumer(numer))}</b>${krotkiNumer(numer) !== numer ? `<small>(pełny numer ${esc(numer)})</small>` : ''}</p>
       <p>Klient skanuje kod <b>zwykłym aparatem telefonu</b> (nie skanerem w aplikacji Revolut – ten czyta tylko kody Revoluta) i dotyka linku – otworzy się płatność do Ciebie w Revolucie. Kwotę <b>${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(doZaplaty))}</b> i numer zamówienia (powyżej) wpisuje sam – Revolut nie pozwala podać ich w kodzie.</p>
       <details class="qr-revolut-strona"><summary>Klient woli skopiować numer? Pokaż kod do strony z numerem</summary>${svgQr(qr, strona + '&m=r', 'L')}
         <p>Ten kod skanuje się <b>aparatem telefonu</b> (nie w Revolucie) – otworzy stronę z numerem do skopiowania i przyciskiem „Otwórz Revolut”.</p></details></div>` : ''}

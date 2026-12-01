@@ -4,7 +4,7 @@
 import { ustawienia } from './api.js';
 import { PLATNE_POZNIEJ, czyTransport, linkSledzeniaPrzewoznika, MIEDZYNARODOWY, czyInPost, linkRevolut, ZAPLATA_STALE } from './konfiguracja.js';
 import { kwotaTxt, iloscTxt, num } from './util.js';
-import { telefonE164, klient } from './dane.js';
+import { telefonE164, klient, krotkiNumer } from './dane.js';
 
 export const linkSledzenia = (nr, przewoznik = 'InPost') => linkSledzeniaPrzewoznika(przewoznik, nr);
 
@@ -165,7 +165,7 @@ export function trescWiadomosci(zam, pozycje) {
     if (platnosc.konto) linie.push(`• przelew: ${platnosc.odbiorca}${platnosc.adres ? ', ' + platnosc.adres : ''}, nr konta ${platnosc.konto}`);
     if (platnosc.blik) linie.push(`• BLIK na telefon: ${platnosc.blik}`);
     if (linkRevolut(platnosc.revolut)) linie.push(`• Revolut: ${linkRevolut(platnosc.revolut)}`);
-    linie.push('Prosimy wpisać w tytule przelewu numer zamówienia:', zam.id, '', 'Numer zamówienia i dane do płatności skopiujesz jednym dotknięciem:', linkPlatnosci(zam, doZaplaty, false, false));
+    linie.push('Prosimy wpisać w tytule przelewu numer zamówienia:', zam.id + (krotkiNumer(zam.id) !== String(zam.id) ? ` (wystarczy samo ${krotkiNumer(zam.id)})` : ''), '', 'Numer zamówienia i dane do płatności skopiujesz jednym dotknięciem:', linkPlatnosci(zam, doZaplaty, false, false));
   }
   linie.push('', 'Dziękujemy! oneriver.pl');
   return linie.join('\n');

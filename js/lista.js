@@ -2,7 +2,7 @@
 
 import { ileDoWyslaniaWszystkich } from './wysylki.js';
 import { $, $$, esc, kwotaTxt, num, dataLok, dataKrotko, normalizuj, odmiana } from './util.js';
-import { dane, klient, telefonCzytelny } from './dane.js';
+import { dane, klient, telefonCzytelny, kodZamowienia } from './dane.js';
 import { ustawienia } from './api.js';
 import { STATUSY, MAGAZYNY, magazynZam, ZNACZKI_MAGAZYNOW } from './konfiguracja.js';
 import { etykietaStatusu } from './zamowienie.js';
@@ -24,7 +24,7 @@ function lista() {
   const slowa = normalizuj(stan.szukaj).split(/\s+/).filter(Boolean);
   return dane.zamowienia.filter(z => {
     if (stan.filtr === 'dzis' && String(z.data).slice(0, 10) !== dzis) return false;
-    if (stan.filtr === 'urzadzenie' && !String(z.id).startsWith(kod + '-')) return false;
+    if (stan.filtr === 'urzadzenie' && kodZamowienia(z.id) !== String(kod).toUpperCase()) return false;
     if (stan.filtr === 'nieoplacone' && z.status !== STATUSY.czeka) return false;
     if (stan.filtr === 'nowe' && z.status !== STATUSY.nowe) return false;
     if (stan.filtr === 'subiekt' && !doSubiekta(z)) return false;

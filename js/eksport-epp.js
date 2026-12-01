@@ -1,7 +1,7 @@
 // Eksport zamówień do pliku EPP dla Subiekta GT (Operacje → Odbierz z… → Plik EDI++ → „Dodaj na podstawie”).
 // Subiekt nadaje własny numer paragonu; numer zamówienia ze Stoiska trafia do Uwag paragonu.
 
-import { dane, klient, pozycjeZamowienia, produktSymbolu, telefonE164 } from './dane.js';
+import { dane, liczbaZamowienia, klient, pozycjeZamowienia, produktSymbolu, telefonE164 } from './dane.js';
 import { platnosciZamowienia } from './wiadomosc.js';
 import { ustawienia } from './api.js';
 import { czyTransport, SYMBOL_TRANSPORTU, STATUSY, magazynZam } from './konfiguracja.js';
@@ -58,7 +58,7 @@ export function dokumentZamowienia(z) {
   const uwagi = [`Stoisko ${z.id}`, z.wydarzenie, z.nr_przesylki ? `${z.przewoznik || 'InPost'} ${z.nr_przesylki}` : '', z.oplaca_odbiorca === 'tak' ? 'przesylke oplaca odbiorca' : '', opisPl].filter(Boolean).join(' - ');
 
   return { dokument: {
-    numer: Number(String(z.id).split('-').pop()) || 1, pelnyNumer: String(z.id), numerZamowienia: String(z.id), data,
+    numer: liczbaZamowienia(z.id) || 1, pelnyNumer: String(z.id), numerZamowienia: String(z.id), data,
     miejsce: 'Warszawa', kategoria: 'Detal', podtytul: 'Sprzedaz detaliczna', wystawca: ustawienia().kto || 'Stoisko',
     terminDni: 7, uwagi: uwagi.slice(0, 255), kontrahent, platnosci: pl, pozycje,
   }, podmiot: String(z.podmiot || 'INCO').toUpperCase() === 'OFI' ? 'OFI' : 'INCO', magazyn: magazynZam(z) };

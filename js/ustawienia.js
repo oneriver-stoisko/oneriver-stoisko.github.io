@@ -58,9 +58,9 @@ function render(komunikat = '', klasa = '') {
       <label class="pole"><span class="etykieta">Nazwa urządzenia</span>
         <input name="kto" autocomplete="off" value="${esc(u.kto)}" placeholder="np. Tablet kiermasz">
         <span class="podpowiedz">Trafia do kolumny „kto” i do dziennika zmian.</span></label>
-      <label class="pole"><span class="etykieta">Kod urządzenia (początek numerów zamówień)</span>
+      <label class="pole"><span class="etykieta">Kod urządzenia (koniec numerów zamówień)</span>
         <input name="kod" autocomplete="off" autocapitalize="characters" maxlength="4" value="${esc(u.kod)}" placeholder="np. K1">
-        <span class="podpowiedz">1–4 litery lub cyfry. Każde urządzenie musi mieć inny kod – wtedy numery nigdy się nie powtórzą, nawet bez internetu.${u.kod ? ` Następny numer: <b>${esc(nastepnyNumer())}</b>.` : ''}</span></label>
+        <span class="podpowiedz">1–4 znaki, zaczyna się literą (np. D9). Numery liczą się od 0001 co miesiąc, wspólnie dla wszystkich urządzeń; inny kod na każdym urządzeniu sprawia, że nigdy się nie powtórzą, nawet bez internetu.${u.kod ? ` Następny numer: <b>${esc(nastepnyNumer())}</b>.` : ''}</span></label>
 
       <h2>Sprzedaż</h2>
       <label class="pole"><span class="etykieta">Podmiot</span>
@@ -141,7 +141,7 @@ async function zapisz(form) {
   const blad = !/^https:\/\/script\.google\.com\/.+\/exec$/.test(url) ? 'Adres musi zaczynać się od https://script.google.com/ i kończyć na /exec.'
     : !token ? 'Wpisz token.'
     : !kto ? 'Wpisz nazwę urządzenia.'
-    : !/^[A-Z0-9]{1,4}$/.test(kod) ? 'Kod urządzenia: 1–4 litery lub cyfry, np. K1.'
+    : !/^[A-Z][A-Z0-9]{0,3}$/.test(kod) ? 'Kod urządzenia: 1–4 znaki zaczynające się literą, np. K1.'
     : '';
   if (blad) { render(esc(blad), 'blad'); return; }
 

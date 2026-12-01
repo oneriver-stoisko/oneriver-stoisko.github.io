@@ -21,7 +21,24 @@ export const PREFIKS_WYDARZENIA = 'wydarzenie:';
 // Nadchodzące wydarzenia w formularzu listy mailingowej (lista.html): USTAWIENIA id „zapisy:<id>”, opis = nazwa,
 // tresc = JSON {od, do, link, opis, pokaz}. Usunięte – pusty opis.
 export const PREFIKS_ZAPISOW = 'zapisy:';
-const numerZam = id => Number(String(id).split('-').pop()) || 0;
+const numerZam = id => Number(String(id).split('-').pop()) || 0;   // pozycje: „<zamówienie>-N”
+// Numery zamówień: nowe „NNNN-MMRR-KOD” (np. 0007-1226-D9, licznik od 1 co miesiąc), stare „KOD-RRRR-NNNN”.
+const NOWY_NUMER = /^(\d{1,6})-(\d{2})(\d{2})-([A-Z][A-Z0-9]{0,3})$/i;
+const STARY_NUMER = /^([A-Z0-9]{1,4})-(20\d\d)-(\d{1,6})$/i;
+/** Kolejny numer w miesiącu (nowy format) lub w roku (stary). */
+export function liczbaZamowienia(id) {
+  const s = String(id || ''); const m = s.match(NOWY_NUMER) || s.match(STARY_NUMER);
+  return m ? Number(NOWY_NUMER.test(s) ? m[1] : m[3]) : 0;
+}
+/** Kod urządzenia z numeru zamówienia (D9, T4, W). */
+export function kodZamowienia(id) {
+  const s = String(id || ''); let m = s.match(NOWY_NUMER); if (m) return m[4].toUpperCase();
+  m = s.match(STARY_NUMER); return m ? m[1].toUpperCase() : '';
+}
+/** Krótki numer do wpisania w tytule przelewu / BLIK-a / Revoluta: „0007” (stary format – cały numer). */
+export function krotkiNumer(id) { const m = String(id || '').match(NOWY_NUMER); return m ? m[1] : String(id || ''); }
+/** „MMRR” bieżącego miesiąca, np. 1226. */
+const miesiacNumeru = (d = dataLok()) => d.slice(5, 7) + d.slice(2, 4);
 const prawda = v => v === true || /^(true|tak|1)$/i.test(String(v));
 export const aktywny = w => w.aktywna === '' || w.aktywna === undefined || prawda(w.aktywna);
 let podpis = '';
@@ -59,7 +76,7 @@ export async function wczytaj() {
   // karta ZAPOTRZEBOWANIA trzyma też inwentaryzacje (typ „inwentaryzacja”) – Grażynka może do niej zapisywać
   dane.inwentaryzacje = zp.filter(z => z.typ === 'inwentaryzacja').sort(wgDaty);
   dane.zapotrzebowania = zp.filter(z => z.typ !== 'inwentaryzacja').sort(wgDaty);
-  dane.zamowienia = z.sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(b.utworzono || '').localeCompare(String(a.utworzono || '')) || numerZam(b.id) - numerZam(a.id));
+  dane.zamowienia = z.sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(b.utworzono || '').localeCompare(String(a.utworzono || '')) || liczbaZamowienia(b.id) - liczbaZamowienia(a.id));
   dane.pozycje = p;
   // klienci połączeni z innym (duplikaty) zostają w arkuszu z „polaczony_z”, ale nie ma ich na listach
   dane.wszyscyKlienci = k;
@@ -354,27 +371,31 @@ export const zamowieniaKlienta = id => dane.zamowienia.filter(z => String(z.klie
 
 const KLUCZ_LICZNIKA = 'or-stoisko-licznik:';
 
-/** Kolejny numer zamówienia: KOD-ROK-NNNN, liczony od najwyższego numeru tego kodu w danym roku. */
+/** Kolejny numer zamówienia: NNNN-MMRR-KOD. Licznik wspólny dla wszystkich urządzeń i zaczyna się od 1 co miesiąc
+ *  (najwyższy numer w tym miesiącu + 1); kod urządzenia na końcu sprawia, że numery się nie powtórzą nawet bez internetu. */
 export function nastepnyNumer() {
   const { kod } = ustawienia();
-  const prefiks = `${kod}-${dataLok().slice(0, 4)}-`;
-  let max = Number(localStorage.getItem(KLUCZ_LICZNIKA + prefiks)) || 0;
+  const mies = miesiacNumeru();
+  let max = Number(localStorage.getItem(KLUCZ_LICZNIKA + mies)) || 0;
   dane.zamowienia.forEach(z => {
-    if (String(z.id).startsWith(prefiks)) max = Math.max(max, numerZam(z.id));
+    const m = String(z.id).match(NOWY_NUMER);
+    if (m && m[2] + m[3] === mies) max = Math.max(max, Number(m[1]));
   });
-  return prefiks + String(max + 1).padStart(4, '0');
+  return `${String(max + 1).padStart(4, '0')}-${mies}-${kod}`;
 }
 
 export function zapamietajNumer(numer) {
-  const prefiks = numer.slice(0, numer.lastIndexOf('-') + 1);
-  const n = numerZam(numer);
-  if (n > (Number(localStorage.getItem(KLUCZ_LICZNIKA + prefiks)) || 0)) localStorage.setItem(KLUCZ_LICZNIKA + prefiks, String(n));
+  const m = String(numer).match(NOWY_NUMER);
+  if (!m) return;
+  const klucz = KLUCZ_LICZNIKA + m[2] + m[3], n = Number(m[1]);
+  try { if (n > (Number(localStorage.getItem(klucz)) || 0)) localStorage.setItem(klucz, String(n)); } catch {}
 }
 
 /** Urządzenia (inne niż to), które używały już tego kodu – dwa urządzenia z jednym kodem nadałyby te same numery. */
 export function kodUzywanyPrzez(kod, kto) {
+  const k = String(kod || '').toUpperCase();
   return [...new Set(dane.zamowienia
-    .filter(z => String(z.id).startsWith(kod + '-') && z.urzadzenie && String(z.urzadzenie) !== String(kto || ''))
+    .filter(z => kodZamowienia(z.id) === k && z.urzadzenie && String(z.urzadzenie) !== String(kto || ''))
     .map(z => String(z.urzadzenie)))];
 }
 
