@@ -2,7 +2,7 @@
 // Wiadomość wysyła sprzedawca z telefonu – SMS działa także bez internetu (przez sieć komórkową).
 
 import { ustawienia } from './api.js';
-import { PLATNE_POZNIEJ, czyTransport, linkSledzeniaPrzewoznika, MIEDZYNARODOWY, czyInPost, linkRevolut } from './konfiguracja.js';
+import { PLATNE_POZNIEJ, czyTransport, linkSledzeniaPrzewoznika, MIEDZYNARODOWY, czyInPost, linkRevolut, ZAPLATA_STALE } from './konfiguracja.js';
 import { kwotaTxt, iloscTxt, num } from './util.js';
 import { telefonE164, klient } from './dane.js';
 
@@ -13,7 +13,7 @@ const MAKS_POZYCJI = 8;
 /** Strona „Dane do płatności” z przyciskami „Kopiuj” (numer zamówienia, kwota, konto, BLIK). Dane są w części po „#”,
  *  więc nie trafiają do żadnego serwera; strona działa bez logowania i bez internetu po stronie Stoiska. */
 const STRONA_PLATNOSCI = 'https://oneriver-stoisko.github.io/zaplata.html';
-export function linkPlatnosci(zam, kwota, eur, en) {
+export function linkPlatnosci(zam, kwota, eur, en, krotki = false) {
   const { platnosc } = ustawienia();
   const q = new URLSearchParams();
   q.set('n', zam.id);
@@ -29,6 +29,10 @@ export function linkPlatnosci(zam, kwota, eur, en) {
     if (platnosc.konto) { q.set('o', platnosc.odbiorca || ''); q.set('a', String(platnosc.konto).replace(/\s+/g, '')); if (platnosc.adres) q.set('ad', platnosc.adres); }
     if (platnosc.blik) q.set('b', String(platnosc.blik).replace(/\D/g, ''));
     if (linkRevolut(platnosc.revolut)) q.set('r', linkRevolut(platnosc.revolut).replace('https://revolut.me/', ''));
+    if (krotki) {   // do kodu QR: pomijamy dane zgodne z tymi wpisanymi w stronę płatności
+      Object.entries(ZAPLATA_STALE).forEach(([k, v]) => { if (q.get(k) === v) q.delete(k); else if (!q.has(k)) q.set(k, ''); });
+      q.set('d', '1');
+    }
   }
   if (en) q.set('j', 'en');
   return `${STRONA_PLATNOSCI}#${q.toString()}`;

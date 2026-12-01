@@ -766,7 +766,9 @@ a.dup-pasek { display: block; text-decoration: none; font-weight: 700; }
 .qr-kwota { font-family: var(--font-liczby); font-size: 30px; font-weight: 700; margin: 0 0 8px; }
 .qr-kwota small { display: block; font-family: inherit; font-size: 14px; font-weight: 400; color: var(--szary); }
 .qr-zakladki { justify-content: center; margin-bottom: 10px; }
-.qr-kod svg { width: min(280px, 72vw); height: auto; background: #fff; border-radius: 10px; }
+.qr-kod svg { width: min(320px, 80vw); height: auto; background: #fff; border-radius: 10px; }
+/* kod QR zawsze czarny na białym, także w trybie ciemnym */
+.qr-kod svg rect, .qr-kod svg path { shape-rendering: crispEdges; }
 .qr-kod p { font-size: 14.5px; color: var(--szary); margin: 8px 0 0; text-align: left; }
 .qr-opis-revolut { text-align: center !important; color: var(--atrament) !important; font-size: 15px !important; }
 .qr-opis-revolut b { display: block; font-family: var(--font-liczby); font-size: 26px; letter-spacing: .02em; user-select: all; }

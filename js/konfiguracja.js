@@ -1,7 +1,7 @@
 // Stałe aplikacji stoiska. Dane do płatności są domyślne dla wszystkich urządzeń;
 // na danym urządzeniu można je zmienić w Ustawieniach.
 
-export const WERSJA = '0.23.0';
+export const WERSJA = '0.23.1';
 
 // Stoisko ma własny adres (osobna „strona” dla telefonu – inaczej Chrome na Androidzie myli je z Finansami).
 export const ADRES_STOISKA = 'https://oneriver-stoisko.github.io/';
@@ -15,6 +15,12 @@ export const TRANSPORT_DOMYSLNY = 12;
 
 // Publiczny formularz zamówień dla klientów (link do wysłania klientowi).
 export const ADRES_FORMULARZA = 'https://oneriver-stoisko.github.io/zamow/';
+
+/**
+ * Stałe dane do płatności wpisane też w stronę zaplata.html. Krótki link do kodu QR („d=1”) pomija te, które się zgadzają –
+ * kod ma wtedy mniej kwadracików i aparat łapie go od razu. Gdy w Ustawieniach są inne dane, link podaje je wprost.
+ */
+export const ZAPLATA_STALE = { o: 'Dariusz Slusarczyk', a: '96114020040000340277772198', ad: 'Nalewki 5/6, 00-187 Warszawa', b: '739001013', r: 'dariusoneriver' };
 
 export const PLATNOSC_DOMYSLNA = {
   adres: 'Nalewki 5/6, 00-187 Warszawa',

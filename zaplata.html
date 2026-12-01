@@ -36,10 +36,13 @@
 </head>
 <body>
 <main id="m"></main>
-<script>
+<script type="module">
+import { ZAPLATA_STALE } from './js/konfiguracja.js';
 window.addEventListener('hashchange', function () { location.reload(); });
 (function () {
   var p = new URLSearchParams(location.hash.replace(/^#/, ''));
+  // krótki link z kodu QR (d=1): brakujące dane bierzemy ze stałych; pusty parametr = celowo brak
+  if (p.get('d') === '1' && ZAPLATA_STALE) Object.keys(ZAPLATA_STALE).forEach(function (k) { if (!p.has(k)) p.set(k, ZAPLATA_STALE[k]); });
   var en = p.get('j') === 'en';
   var T = en
     ? { tytul: 'Payment details', opis: 'Tap “Copy” and paste into your banking app.', nr: 'Order number – transfer title', kw: 'Amount', od: 'Recipient', ad: 'Recipient address', konto: 'Account number', iban: 'IBAN', swift: 'BIC / SWIFT', blik: 'BLIK – phone number', kopiuj: 'Copy', skop: 'Copied ✓', brak: 'Missing payment details – please contact us.', przelew: 'Bank transfer', inne: 'BLIK (Polish mobile payment)' }

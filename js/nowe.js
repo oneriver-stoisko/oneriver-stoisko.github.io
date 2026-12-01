@@ -96,7 +96,9 @@ function zaladujQr() {
     document.head.appendChild(sc);
   });
 }
-const svgQr = (qr, tekst) => { if (qr.stringToBytesFuncs?.['UTF-8']) qr.stringToBytes = qr.stringToBytesFuncs['UTF-8']; const q = qr(0, 'M'); q.addData(tekst, 'Byte'); q.make(); return q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); };
+// Linki (strona płatności, Revolut) z poziomem korekcji L – mniej kwadracików, łatwiej złapać aparatem;
+// kody przelewów (polski bank, SEPA) z poziomem M, jak wymagają ich standardy. Margines 4 – „cisza” wokół kodu.
+const svgQr = (qr, tekst, poziom = 'M') => { if (qr.stringToBytesFuncs?.['UTF-8']) qr.stringToBytes = qr.stringToBytesFuncs['UTF-8']; const q = qr(0, poziom); q.addData(tekst, 'Byte'); q.make(); return q.createSvgTag({ cellSize: 6, margin: 4, scalable: true }); };
 async function pokazQrPlatnosci() {
   const kw = kwotyPlatnosci();
   const doZaplaty = zaokr(suma() - zaplaconoNaMiejscu(kw));
@@ -115,7 +117,7 @@ async function pokazQrPlatnosci() {
   const revolut = linkRevolut(platnosc.revolut);
   // zakładka na start: Revolut, gdy klient płaci Revolutem; zamówienie w euro – SEPA; inaczej przelew w polskiej aplikacji banku
   const start = revolut && kw.some(p => p.forma === 'Revolut' && !p.zaplacone) ? 'revolut' : zamEur && sepa ? 'sepa' : przelew ? 'bank' : 'strona';
-  const strona = linkPlatnosci({ id: numer }, zamEur ? doZaplatyEur : doZaplaty, zamEur, zamEur);
+  const strona = linkPlatnosci({ id: numer }, zamEur ? doZaplatyEur : doZaplaty, zamEur, zamEur, true);
   const euroTxt = v => v.toFixed(2).replace('.', ',') + ' €';
   const html = `<div class="qr-platnosc">
     <p class="qr-kwota">${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(doZaplaty))}<small>zamówienie ${esc(numer)}${!zamEur && isFinite(doZaplatyEur) ? ` · ≈ ${esc(euroTxt(doZaplatyEur))}` : ''}</small></p>
@@ -130,13 +132,13 @@ async function pokazQrPlatnosci() {
       Działa w wielu bankach strefy euro (np. w Niemczech, Austrii, Holandii, Belgii), ale nie we wszystkich – gdy bank nie czyta kodu, użyj zakładki Revolut albo „Dane do przelewu”.${zamEur ? '' : ` Kwota po kursie NBP ${esc(String(kursEur()).replace('.', ','))} zł, zaokrąglona w górę.`}</p></div>` : ''}
     ${przelew ? `<div class="qr-kod" data-qr-kod="bank" ${start === 'bank' ? '' : 'hidden'}>${svgQr(qr, przelew)}
       <p>Klient skanuje kod <b>w aplikacji swojego banku</b> (opcja „Skanuj”, „Płatność QR” albo „Zdjęcie faktury”) – przelew wypełni się sam: odbiorca, konto, kwota i tytuł.</p></div>` : ''}
-    <div class="qr-kod" data-qr-kod="strona" ${start === 'strona' ? '' : 'hidden'}>${svgQr(qr, strona)}
+    <div class="qr-kod" data-qr-kod="strona" ${start === 'strona' ? '' : 'hidden'}>${svgQr(qr, strona, 'L')}
       <p>Klient skanuje kod <b>aparatem telefonu</b> – otworzy się strona ${zamEur ? 'po angielsku z IBAN-em, BIC-iem' : `z numerem do BLIK-a${platnosc.blik ? ` (${esc(platnosc.blik)})` : ''}, numerem konta`}, kwotą i tytułem do skopiowania jednym dotknięciem.</p></div>
-    ${revolut ? `<div class="qr-kod" data-qr-kod="revolut" ${start === 'revolut' ? '' : 'hidden'}>${svgQr(qr, revolut)}
+    ${revolut ? `<div class="qr-kod" data-qr-kod="revolut" ${start === 'revolut' ? '' : 'hidden'}>${svgQr(qr, revolut, 'L')}
       <p class="qr-link">kod prowadzi do: <a href="${esc(revolut)}" target="_blank" rel="noopener">${esc(revolut.replace('https://', ''))}</a></p>
       <p class="qr-opis-revolut">W opisie płatności wpisz:<b>${esc(numer)}</b></p>
       <p>Klient skanuje kod <b>zwykłym aparatem telefonu</b> (nie skanerem w aplikacji Revolut – ten czyta tylko kody Revoluta) i dotyka linku – otworzy się płatność do Ciebie w Revolucie. Kwotę <b>${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(doZaplaty))}</b> i numer zamówienia (powyżej) wpisuje sam – Revolut nie pozwala podać ich w kodzie.</p>
-      <details class="qr-revolut-strona"><summary>Klient woli skopiować numer? Pokaż kod do strony z numerem</summary>${svgQr(qr, strona + '&m=r')}
+      <details class="qr-revolut-strona"><summary>Klient woli skopiować numer? Pokaż kod do strony z numerem</summary>${svgQr(qr, strona + '&m=r', 'L')}
         <p>Ten kod skanuje się <b>aparatem telefonu</b> (nie w Revolucie) – otworzy stronę z numerem do skopiowania i przyciskiem „Otwórz Revolut”.</p></details></div>` : ''}
   </div>`;
   const zakladki = e => {
