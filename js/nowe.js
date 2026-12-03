@@ -10,7 +10,7 @@ import { dane, wczytaj, szukajProduktow, klientPoNazwie, kluczNazwy, nastepnyNum
   produktSymbolu, cenaKlienta, opisCenKlienta, zamowienie, pozycjeZamowienia, ustawienieTekst } from './dane.js';
 import { ustawienia, gotowe, wywolaj } from './api.js';
 import { FORMY, POBRANIE, STATUSY, OSOBY_WYSYLKI, SYMBOL_TRANSPORTU, TRANSPORT_DOMYSLNY, czyTransport, symbolMagazynu, MAGAZYNY, PRZEWOZNICY, MIEDZYNARODOWY, czyInPost } from './konfiguracja.js';
-import { rozpoznaj } from './inpost.js';
+import { rozpoznaj, wariantyPaczkomatu } from './inpost.js';
 import * as sync from './sync.js';
 import { linkPlatnosci } from './wiadomosc.js';
 import { linkRevolut, GRUPY_SPOZA, grupaSpoza, symbolSpoza, grupaSymbolu } from './konfiguracja.js';
@@ -586,6 +586,18 @@ function ustawKlienta(k) {
 
 // ───────────────────────── zrzuty InPost ─────────────────────────
 
+/** Kod paczkomatu z zrzutu sprawdzamy w InPost (OCR myli np. „JGO03M” z „JGOO03M”). null = brak takiego punktu, undefined = brak internetu. */
+async function potwierdzPaczkomat(kod) {
+  try {
+    for (const k of wariantyPaczkomatu(kod)) {
+      const w = await wywolaj('paczkomaty', { szukaj: k }, 15000);
+      const p = (w?.punkty || []).find(x => String(x.n).toUpperCase() === k);
+      if (p) return p;
+    }
+    return null;
+  } catch { return undefined; }
+}
+
 async function wczytajZrzuty(pliki) {
   if (!pliki.length || ocrTrwa) return;
   ocrTrwa = true;
@@ -610,6 +622,12 @@ async function wczytajZrzuty(pliki) {
     if (d.email) { s.email = d.email; znalezione.push('e-mail'); }
     if (d.paczkomat) { s.paczkomat = d.paczkomat; znalezione.push('paczkomat'); }
     if (d.adres) s.adres = d.adres;
+    if (d.paczkomat && !d.miedzynarodowa && !d.poczta) {
+      opis('Sprawdzam kod paczkomatu w InPost…');
+      const p = await potwierdzPaczkomat(d.paczkomat);
+      if (p) { s.paczkomat = p.n; s.adres = [p.a, p.m].filter(Boolean).join(', ') || s.adres; }
+      else if (p === null) znalezione.push(`⚠︎ nie znaleziono paczkomatu ${d.paczkomat} – sprawdź kod`);
+    }
     if (d.nrPrzesylki) { s.nrPrzesylki = d.nrPrzesylki; znalezione.push('nr przesyłki'); }
     if (d.kodNadania) { s.kodNadania = d.kodNadania; znalezione.push('kod nadania'); }
     if (d.miedzynarodowa && !d.poczta) {

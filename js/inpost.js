@@ -24,6 +24,15 @@ function poprawPaczkomat(t) {
   return String(t || '').toUpperCase().replace(/O(?=\d)|(?<=\d)O/g, '0');
 }
 
+/** Możliwe odczyty kodu paczkomatu (np. „JGOO03M” → JGO03M): podwójna litera, O↔0 – do sprawdzenia w InPost. */
+export function wariantyPaczkomatu(kod) {
+  const k = String(kod || '').toUpperCase();
+  const w = new Set([k]);
+  for (let i = 1; i < k.length; i++) if (k[i] === k[i - 1]) w.add(k.slice(0, i) + k.slice(i + 1));
+  [...w].forEach(x => { for (let i = 3; i < x.length; i++) if (/[O0]/.test(x[i])) w.add(x.slice(0, i) + (x[i] === 'O' ? '0' : 'O') + x.slice(i + 1)); });
+  return [...w].filter(x => /^[A-Z]{3}[A-Z0-9]{2,9}$/.test(x)).slice(0, 8);
+}
+
 const tylkoCyfry = t => String(t || '').replace(/\D/g, '');
 
 /**
@@ -31,7 +40,8 @@ const tylkoCyfry = t => String(t || '').replace(/\D/g, '');
  * numer przesyłki (24 cyfry) i kod nadania (9 cyfr). Czego nie znajdzie – zostawia puste.
  */
 export function rozbierzTekst(tekst) {
-  const linie = String(tekst || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  // ramki pól z aplikacji („—Imię*”, „| daniel…”) bywają odczytane jako znaki na początku linii – odcinamy je
+  const linie = String(tekst || '').split(/\r?\n/).map(l => l.trim().replace(/^[^\p{L}\d+@]+/u, '').trim()).filter(Boolean);
   if (czyPoczta(linie)) return rozbierzPoczte(linie);
   const po = etykieta => {
     // najpierw linia, która jest samą etykietą (np. „Adres e-mail*”), potem dowolna zawierająca etykietę
@@ -48,6 +58,8 @@ export function rozbierzTekst(tekst) {
     if (odb) w.nazwa = odb.replace(/\s+(mini|gabaryt\s*[abc]|[abc]|mał[ya]|średni[a]?|duż[ya]|small|medium|large)$/i, '').trim();
   }
   if (!w.nazwa) w.nazwa = [w.imie, w.nazwisko].filter(Boolean).join(' ');
+  // klienci często wpisują małymi literami – „daniel gasiorek” → „Daniel Gasiorek”
+  w.nazwa = w.nazwa.replace(/(^|[\s-])(\p{Ll})/gu, (m, a, b) => a + b.toUpperCase());
 
   // InPost International: „Prefiks / +33 v 7 82 05 48 85” – numer zagraniczny z kierunkowym
   const zPref = linie.find(l => /^\+\s?(\d{1,3})\b/.test(l) && !/^\+\s?48\b/.test(l));
@@ -61,7 +73,10 @@ export function rozbierzTekst(tekst) {
     const m = /(\d{3})\D?(\d{3})\D?(\d{3})(?!.*\d{3}\D?\d{3})/.exec(tel.replace(/^\D*\+?48/, ''));
     if (m) w.telefon = m[1] + m[2] + m[3];
   }
-  const em = linie.find(l => /[@Q©]\s*a?\s*(?:[a-z]+\.)?[a-z]+\.[a-z]{2,}/i.test(l) && !/http/i.test(l)) || po(/adres e-?mail/i);
+  // e-mail: linia z „@” (albo jego typowymi pomyłkami), linia po etykiecie „Adres e-mail” (bywa „e-malil”),
+  // albo linia kończąca się znaną domeną (gdy „@” odczytano jako „a”: daniel.gasiorekayahoo.co.uk)
+  const em = linie.find(l => /[@Q©]\s*a?\s*(?:[a-z]+\.)?[a-z]+\.[a-z]{2,}/i.test(l) && !/http/i.test(l)) || po(/adres\s*e-?\s*ma/i)
+    || linie.find(l => new RegExp(`^\\S+(?:${DOMENY})\\.[a-z.]{2,}$`, 'i').test(l) && !/http|www/i.test(l)) || '';
   if (em) w.email = poprawEmail(em.split(/\s+/).find(x => /\.[a-z]{2,}$/i.test(x)) || em);
   if (!/@/.test(w.email)) w.email = '';               // nie udało się odczytać adresu – lepiej puste niż błędne
 
@@ -185,19 +200,32 @@ function rozbierzPoczte(linie) {
   return w;
 }
 
-/** Małe zrzuty (np. z komputera) powiększamy i dajemy w szarości – drobny tekst rozpoznaje się wtedy dużo lepiej. */
+/**
+ * Przygotowanie zrzutu: szarość, a ciemny motyw (jasny tekst na ciemnym tle – np. InPost w trybie ciemnym) odwracamy
+ * na ciemny tekst na jasnym tle – tak rozpoznawanie myli się dużo rzadziej (zwłaszcza „@”, imię, nazwisko).
+ * Małe zrzuty (np. z komputera) dodatkowo powiększamy.
+ */
 async function przygotuj(plik) {
   try {
     const bmp = await createImageBitmap(plik);
-    if (bmp.width >= 1000) { bmp.close?.(); return plik; }
-    const skala = Math.min(3, 2200 / bmp.width);
+    const skala = bmp.width >= 1000 ? 1 : Math.min(3, 2200 / bmp.width);
     const c = document.createElement('canvas');
     c.width = Math.round(bmp.width * skala); c.height = Math.round(bmp.height * skala);
-    const ctx = c.getContext('2d');
-    ctx.filter = 'grayscale(1)';
+    const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(bmp, 0, 0, c.width, c.height);
     bmp.close?.();
+    const obraz = ctx.getImageData(0, 0, c.width, c.height);
+    const d = obraz.data;
+    let suma = 0;
+    for (let i = 0; i < d.length; i += 4) suma += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const ciemny = suma / (d.length / 4) < 110;
+    for (let i = 0; i < d.length; i += 4) {
+      let y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (ciemny) y = 255 - y;
+      d[i] = d[i + 1] = d[i + 2] = y;
+    }
+    ctx.putImageData(obraz, 0, 0);
     return await new Promise(ok => c.toBlob(b => ok(b || plik), 'image/png'));
   } catch { return plik; }
 }
