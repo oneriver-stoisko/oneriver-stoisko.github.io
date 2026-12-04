@@ -130,17 +130,17 @@ function render() {
 
     <article class="panel${bezGrupy.length ? ' wyroznij' : ''}" id="kartoteki-spoza">
       <h2>Kartoteki spoza cennika (Subiekt)</h2>
-      <p>Produkt spoza cennika sprzedajesz jako „+ Pozycja spoza cennika” (podmiot, grupa, nazwa, cena). W Subiekcie trafia na kartotekę grupy –
-        INCO: ${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'INCO').symbol)).join(', ')}; OFI: ${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'OFI').symbol)).join(', ')} – a nazwa i uwaga do uwag dokumentu.</p>
+      <p>Produkt spoza cennika sprzedajesz jako „+ Pozycja spoza cennika” (grupa, nazwa, cena). Kartoteki zbiorcze są tylko w INCO – na paragonie INCO trafia na kartotekę grupy –
+        ${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'INCO').symbol)).join(', ')} – a nazwa i uwaga do uwag paragonu.</p>
       <form data-forma="pw-spoza" class="edycja-wiersza">
         <div class="spoza-rzad">
-          <label class="pole"><span class="etykieta">Magazyn</span><select name="magazyn">${MAGAZYNY.map(([m, n]) => `<option value="${m}">${esc(n)}</option>`).join('')}</select></label>
+          <label class="pole"><span class="etykieta">Magazyn</span><select name="magazyn">${MAGAZYNY.filter(([m]) => m !== 'ONE').map(([m, n]) => `<option value="${m}">${esc(n)}</option>`).join('')}</select></label>
           <label class="pole"><span class="etykieta">Ilość każdej kartoteki</span><input name="ilosc" inputmode="numeric" value="1000"></label>
         </div>
         <div class="przyciski"><button type="submit">⬇︎ Pobierz plik EPP (kartoteki + PW)</button></div>
       </form>
       <p class="podpowiedz">Plik zakłada kartoteki (towary, cena 0, właściwe grupy) i dokument PW z podaną ilością na wybrany magazyn.
-        Wczytaj go w Subiekcie danej firmy (Operacje → Odbierz z… → Plik EDI++). Magazyn ONE to plik dla OFI.</p>
+        Wczytaj go w Subiekcie INCO (Operacje → Odbierz z… → Plik EDI++).</p>
       ${bezGrupy.length ? `<h3>Zamówienia z pozycjami bez grupy (${bezGrupy.length})</h3>
         <p class="podpowiedz">Bez grupy nie da się ich wysłać do Subiekta. Otwórz, wybierz grupę przy pozycji i zapisz.</p>
         <ul class="lista-spoza">${bezGrupy.map(({ z, poz }) => `<li><a href="#edytuj/${encodeURIComponent(z.id)}"><b>${esc(z.id)}</b> · ${esc(String(z.data || '').slice(0, 10))}</a>

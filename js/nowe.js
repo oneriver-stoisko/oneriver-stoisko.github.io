@@ -13,7 +13,7 @@ import { FORMY, POBRANIE, STATUSY, OSOBY_WYSYLKI, SYMBOL_TRANSPORTU, TRANSPORT_D
 import { rozpoznaj, wariantyPaczkomatu } from './inpost.js';
 import * as sync from './sync.js';
 import { linkPlatnosci } from './wiadomosc.js';
-import { linkRevolut, GRUPY_SPOZA, grupaSpoza, symbolSpoza, grupaSymbolu, PODMIOTY } from './konfiguracja.js';
+import { linkRevolut, GRUPY_SPOZA, grupaSpoza, symbolSpoza, grupaSymbolu } from './konfiguracja.js';
 
 // ───────────────────────── etapy na telefonie ─────────────────────────
 // Na telefonie zamówienie przechodzi się krokami (jak u Grażynki); na komputerze i tablecie w poziomie zostaje układ w dwóch kolumnach.
@@ -227,9 +227,8 @@ function kosztTransportu() {
   return isFinite(v) ? zaokr(v) : NaN;
 }
 const suma = () => zaokr(sumaProduktow() + (isFinite(kosztTransportu()) ? kosztTransportu() : 0));
-/** Podmiot pozycji koszyka: spoza cennika – wybrany przy pozycji, z katalogu – wg cennika (tylko OFI → OFI, inaczej INCO). */
-const podmiotDomyslny = () => (String(ustawienia().podmiot || '').toUpperCase() === 'OFI' ? 'OFI' : 'INCO');
-const podmiotKoszyka = p => (p.symbol ? podmiotPozycji({ symbol: p.symbol }) : (p.podmiot === 'OFI' || p.podmiot === 'INCO' ? p.podmiot : podmiotDomyslny()));
+/** Podmiot pozycji koszyka: z katalogu – wg cennika (tylko OFI → OFI, inaczej INCO); spoza cennika – zawsze INCO (kartoteki zbiorcze są tylko w INCO). */
+const podmiotKoszyka = p => (p.symbol ? podmiotPozycji({ symbol: p.symbol }) : 'INCO');
 /** Kwoty INCO i OFI w koszyku (transport do INCO, a przy samych produktach OFI – do OFI). */
 const kwotyKoszyka = () => kwotyPodmiotow([
   ...s.koszyk.map(p => ({ symbol: p.symbol || 'X', podmiot: podmiotKoszyka(p), wartosc: isFinite(wartosc(p)) ? wartosc(p) : 0 })),
@@ -350,7 +349,6 @@ function htmlPozycji(p) {
       <b class="poz-wartosc">${isFinite(w) ? esc(kwotaTxt(w)) : '—'}</b>
     </div>
     ${p.symbol ? '' : `<div class="poz-spoza">
-      <label><span>Podmiot</span><select data-pole="podmiot-spoza">${PODMIOTY.map(x => `<option${x === podmiotKoszyka(p) ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
       <label><span>Grupa w Subiekcie</span><select data-pole="spoza"${p.spoza ? '' : ' class="brak"'}>${p.spoza ? '' : '<option value="">– wybierz –</option>'}${GRUPY_SPOZA.map(g =>
         `<option value="${g.k}"${g.k === p.spoza ? ' selected' : ''}>${esc(g.k + ' ' + g.nazwa)}</option>`).join('')}</select></label>
       <label><span>Uwaga</span><input data-pole="uwaga" value="${esc(p.uwaga || '')}" placeholder="np. kolor, rozmiar, od kogo" autocomplete="off"></label></div>`}
@@ -731,7 +729,6 @@ function wejscie(e) {
     if (pole === 'nazwa') p.nazwa = v;
     if (pole === 'uwaga') p.uwaga = v;
     if (pole === 'spoza') { p.spoza = v; p.grupa = grupaSpoza(v)?.nazwa || ''; e.target.classList.toggle('brak', !v); }
-    if (pole === 'podmiot-spoza') { p.podmiot = v === 'OFI' ? 'OFI' : 'INCO'; ostatniPodmiotSpoza = p.podmiot; odswiezPlatnosci(); }
     odswiezPozycje(li, p);
   }
   zachowaj();
@@ -761,12 +758,9 @@ function zmiana(e) {
 
 /** Pozycja spoza cennika: od razu okno z grupą (kartoteka zbiorcza w Subiekcie), nazwą, ceną, ilością i uwagą. */
 let ostatniaGrupaSpoza = '';
-let ostatniPodmiotSpoza = '';
 async function dodajSpoza(w = {}) {
   const g = w.spoza ?? ostatniaGrupaSpoza;
-  const pod = w.podmiot || ostatniPodmiotSpoza || podmiotDomyslny();
   const html = `<div class="spoza-okno">
-    <div class="chipy male"><span class="etykieta-mag">Podmiot:</span>${PODMIOTY.map(x => `<label class="przelacznik"><input type="radio" name="podmiot" value="${x}"${x === pod ? ' checked' : ''}> ${x}</label>`).join('')}</div>
     <label class="pole"><span class="etykieta">Grupa w Subiekcie</span>
       <select name="spoza">${g ? '' : '<option value="">– wybierz –</option>'}${GRUPY_SPOZA.map(x => `<option value="${x.k}"${x.k === g ? ' selected' : ''}>${esc(x.k + ' ' + x.nazwa)}</option>`).join('')}</select></label>
     <label class="pole"><span class="etykieta">Nazwa produktu</span><input name="nazwa" value="${esc(w.nazwa || '')}" autocomplete="off" placeholder="np. Kolczyki z piór"></label>
@@ -780,15 +774,13 @@ async function dodajSpoza(w = {}) {
   const ok = await okno('Pozycja spoza cennika', html, [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Dodaj', wartosc: true, klasa: 'glowny' }]);
   const f = $('#okno form');
   const v = n => String(f?.elements[n]?.value || '').trim();
-  const dane = { spoza: v('spoza'), nazwa: v('nazwa'), cena: v('cena'), ilosc: v('ilosc') || '1', uwaga: v('uwaga'),
-    podmiot: f?.querySelector('[name=podmiot]:checked')?.value === 'OFI' ? 'OFI' : 'INCO' };
+  const dane = { spoza: v('spoza'), nazwa: v('nazwa'), cena: v('cena'), ilosc: v('ilosc') || '1', uwaga: v('uwaga') };
   if (!ok) return;
   const c = liczba(dane.cena), n = liczba(dane.ilosc);
   const blad = !dane.spoza ? 'Wybierz grupę.' : !dane.nazwa ? 'Wpisz nazwę produktu.' : !(isFinite(c) && c >= 0 && dane.cena) ? 'Wpisz cenę.' : !(n > 0) ? 'Sprawdź ilość.' : '';
   if (blad) { dodajSpoza({ ...dane, blad }); return; }
   ostatniaGrupaSpoza = dane.spoza;
-  ostatniPodmiotSpoza = dane.podmiot;
-  s.koszyk.push({ k: uuid(), symbol: '', spoza: dane.spoza, podmiot: dane.podmiot, nazwa: dane.nazwa, grupa: grupaSpoza(dane.spoza)?.nazwa || '', jm: 'szt.', cena_cennik: '',
+  s.koszyk.push({ k: uuid(), symbol: '', spoza: dane.spoza, nazwa: dane.nazwa, grupa: grupaSpoza(dane.spoza)?.nazwa || '', jm: 'szt.', cena_cennik: '',
     iloscTxt: liczbaNaTekst(n), cenaTxt: liczbaNaTekst(c), uwaga: dane.uwaga });
   odswiezKoszyk(); zachowaj();
   toast(`Dodano: ${dane.nazwa} – ${kwotaTxt(zaokr(c * n))}`, 'ok', 2500);
@@ -940,7 +932,7 @@ function zaladujDoEdycji(id) {
   s = {
     ...pusty(), tryb: 'edycja', edytowane: z.id, typ: z.typ === 'wysylka' || trans || z.dostawa ? 'wysylka' : 'miejsce',
     koszyk: poz.filter(p => !czyTransport(p.symbol)).map(p => ({
-      k: uuid(), posId: p.id, ...(grupaSymbolu(p.symbol) ? { symbol: '', spoza: grupaSymbolu(p.symbol).k, podmiot: podmiotPozycji(p, z.podmiot) } : { symbol: p.symbol || '' }), uwaga: p.uwagi || '',
+      k: uuid(), posId: p.id, ...(grupaSymbolu(p.symbol) ? { symbol: '', spoza: grupaSymbolu(p.symbol).k } : { symbol: p.symbol || '' }), uwaga: p.uwagi || '',
       nazwa: p.nazwa, grupa: p.kategoria || '', jm: p.jm || 'szt.',
       cena_cennik: p.cena_cennik === '' ? '' : num(p.cena_cennik), iloscTxt: liczbaNaTekst(num(p.ilosc)),
       cenaTxt: p.symbol && p.cena_cennik !== '' && num(p.cena) === cenaKlienta(k, p.symbol, num(p.cena_cennik)) ? '' : liczbaNaTekst(num(p.cena)),
