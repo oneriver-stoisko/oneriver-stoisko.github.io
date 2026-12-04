@@ -46,11 +46,11 @@ function render() {
     <div class="start-przyciski">
       <a class="start-btn start-miejsce" href="#miejsce">
         <span class="start-ikona" aria-hidden="true">🛍️</span><b>Na miejscu</b>
-        <small>INCO · Elsterska${wybrane || reczne ? ` · ${esc(wybrane?.nazwa || reczne)}` : ''}</small>
+        <small>${wybrane || reczne ? esc(wybrane?.nazwa || reczne) : 'bez wydarzenia'}</small>
         ${m ? `<em>w koszyku: ${m.sztuk} szt. · ${esc(kwotaTxt(m.razem))}</em>` : ''}</a>
       <a class="start-btn start-wysylka" href="#paczka">
         <span class="start-ikona" aria-hidden="true">📦</span><b>Wysyłka</b>
-        <small>INCO · Elsterska albo Grażynka · bez wydarzenia</small>
+        <small>Elsterska albo Grażynka</small>
         ${w ? `<em>rozpoczęta: ${w} ${w === 1 ? 'pozycja' : 'pozycje'}</em>` : ''}</a>
     </div>
   </section>`;
