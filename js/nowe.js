@@ -451,15 +451,15 @@ function htmlPlatnosci() {
     ${razem - zapl > 0.005 && kw.some(p => p.forma !== POBRANIE) ? `<button type="button" class="drugorzedny szeroki qr-przycisk" data-akcja="qr-platnosc">📱 Pokaż klientowi kod QR do zapłaty (${s.waluta === 'EUR' ? 'przelew €, Revolut' : 'BLIK, przelew, Revolut'})</button>` : ''}`;
 }
 
-/** Magazyn zamówienia: wybrany ręcznie → przy wysyłce wg osoby wysyłającej (Grażynka = GR, Olek = INC) → z Ustawień. */
+/** Magazyn zamówienia: wybrany ręcznie → przy wysyłce wg osoby wysyłającej (Grażynka = GR, Olek = INC) → Elsterska (INC). */
 function magazynZamowienia() {
-  if (s.magazyn) return s.magazyn;
+  if (s.magazyn && !(s.typ === 'wysylka' && s.magazyn === 'ONE')) return s.magazyn;
   if (s.typ === 'wysylka' && s.realizuje) return s.realizuje === 'Grażynka' ? 'GR' : 'INC';
-  return symbolMagazynu(ustawienia().magazyn);
+  return 'INC';
 }
 function htmlMagazynu() {
   const m = magazynZamowienia();
-  return `<span class="etykieta-mag">Magazyn:</span>${MAGAZYNY.map(([sym, e]) =>
+  return `<span class="etykieta-mag">Magazyn:</span>${MAGAZYNY.filter(([sym]) => s.typ !== 'wysylka' || sym !== 'ONE').map(([sym, e]) =>
     `<button type="button" class="chip" data-akcja="magazyn" data-mag="${sym}" aria-pressed="${m === sym}" title="${esc(e)}">${sym}${sym === 'GR' ? ' Grażynka' : sym === 'INC' ? ' Elsterska' : ''}</button>`).join('')}
     ${!s.magazyn && s.typ === 'wysylka' && s.realizuje ? `<small>wg „kto wysyła”</small>` : ''}`;
 }
@@ -476,9 +476,12 @@ export function render(arg) {
   } else if (s.tryb === 'edycja') {
     s = wczytajSzkic();
   }
+  // „Wysyłka” z ekranu „Nowe” (#paczka): formularz z etapami tylko do wysyłek
+  const paczka = location.hash.startsWith('#paczka');
+  if (paczka && s.tryb !== 'edycja' && s.typ !== 'wysylka') { s.typ = 'wysylka'; s.etap = 'przesylka'; zachowaj(); }
   const u = ustawienia();
   const edycja = s.tryb === 'edycja';
-  const kontekst = [u.wydarzenie, symbolMagazynu(u.magazyn), u.podmiot].filter(Boolean).join(' · ');
+  const kontekst = s.typ === 'wysylka' ? '📦 Wysyłka · INCO · bez wydarzenia' : ['🛍️ Na miejscu', u.wydarzenie, 'INCO'].filter(Boolean).join(' · ');
   $('#widok').innerHTML = `
   <section class="ekran nowe">
     <header class="naglowek-zam">
@@ -486,11 +489,11 @@ export function render(arg) {
         <label class="data-zam"><span>Data</span><input type="date" data-pole="data" value="${esc(s.data || dataLok())}" max="${esc(dataLok())}"></label></div>
       ${edycja ? `<span class="naglowek-akcje"><button type="button" class="zapisz-gora" data-akcja="zatwierdz" data-kanal="">Zapisz zmiany</button>
            <a class="kontekst" href="#zamowienie/${encodeURIComponent(s.edytowane)}">Porzuć zmiany</a></span>`
-        : `<span class="naglowek-akcje"><a class="kontekst" href="#ustawienia" title="Zmień w Ustawieniach">${esc(kontekst || 'Ustaw wydarzenie i magazyn')}</a>
+        : `<span class="naglowek-akcje"><a class="kontekst" href="#nowe" title="Zmień rodzaj sprzedaży i wydarzenie">${esc(kontekst)}</a>
            <button type="button" class="drugorzedny maly" data-akcja="wyczysc-wszystko">Wyczyść zamówienie</button></span>`}
     </header>
     <ol class="etapy-zam" aria-label="Etapy zamówienia">${htmlEtapow()}</ol>
-    <div class="chipy typ-sprzedazy" data-etapy="przesylka produkty">
+    <div class="chipy typ-sprzedazy" data-etapy="przesylka produkty"${paczka ? ' hidden' : ''}>
       <button type="button" class="chip" data-akcja="typ" data-typ="miejsce" aria-pressed="${s.typ === 'miejsce'}">Na miejscu</button>
       <button type="button" class="chip" data-akcja="typ" data-typ="wysylka" aria-pressed="${s.typ === 'wysylka'}">Wysyłka</button>
     </div>
@@ -1055,7 +1058,8 @@ async function zapiszStan() {
       // podmiot zamówienia: INCO, a gdy są w nim same produkty OFI – OFI; kwoty obu części w suma_inco / suma_ofi
       id: numer, urzadzenie: stare?.urzadzenie || u.kto, podmiot: kp.OFI > 0 && !(kp.INCO > 0) ? 'OFI' : 'INCO', suma_inco: kp.INCO, suma_ofi: kp.OFI, zrodlo: stare?.zrodlo || 'stoisko',
       data: s.data || stare?.data || dataLok(), klient_id: klientIdZ, klient_nowy: stare ? stare.klient_nowy : nowy,
-      wydarzenie: stare?.wydarzenie ?? u.wydarzenie, wydarzenie_id: stare ? (stare.wydarzenie_id || '') : (u.wydarzenie_id || ''), magazyn: magazynZamowienia(),
+      // wydarzenie (wybrane na ekranie „Nowe”) dotyczy tylko sprzedaży na miejscu
+      wydarzenie: stare ? (stare.wydarzenie || '') : (wysylka ? '' : u.wydarzenie), wydarzenie_id: stare ? (stare.wydarzenie_id || '') : (wysylka ? '' : (u.wydarzenie_id || '')), magazyn: magazynZamowienia(),
       typ: wysylka ? 'wysylka' : 'miejsce',
       forma_platnosci: formy.length > 1 ? 'Mieszana' : (formy[0] || kw[0].forma),
       platnosci: JSON.stringify(kw.map(p => ({ forma: p.forma, kwota: p.kwota, zaplacone: ZAPLACONE_ZAWSZE.has(p.forma) || Boolean(p.zaplacone) }))),
@@ -1087,6 +1091,15 @@ async function zapiszStan() {
  * koszyk – pozycje w formacie ekranu „Nowe” ({ symbol, nazwa, grupa, jm, cena_cennik, iloscTxt, cenaTxt }).
  * platnosci – [{ forma, kwotaTxt, zaplacone }]; ostatnia bez kwoty = reszta (podzielona płatność).
  */
+/** Kod QR do zapłaty dla ekranu „Na miejscu” (prosty): ten sam panel co w formularzu, na chwilowym stanie koszyka. */
+export async function qrProste({ koszyk, platnosci, klientId, magazyn }) {
+  const poprzedni = s;
+  s = { ...pusty(), typ: 'miejsce', magazyn: magazyn || '', klientId: klientId || '',
+    koszyk: koszyk.map(p => ({ k: uuid(), posId: '', ...p })),
+    platnosci: platnosci.map((x, i, l) => ({ k: uuid(), forma: x.forma, kwotaTxt: i === l.length - 1 ? '' : String(x.kwotaTxt || ''), zaplacone: false })) };
+  try { await pokazQrPlatnosci(); } finally { s = poprzedni; }
+}
+
 export async function zapiszProste({ koszyk, forma, zaplacone, platnosci, telefon, nazwa, magazyn, klientId: idKlienta }) {
   const poprzedni = s;
   s = { ...pusty(), typ: 'miejsce', magazyn: magazyn || '', telefon: telefon || '', nazwa: nazwa || '', klientId: idKlienta || '',

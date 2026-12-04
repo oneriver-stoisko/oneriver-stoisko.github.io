@@ -795,3 +795,27 @@ a.dup-pasek { display: block; text-decoration: none; font-weight: 700; }
 .lista-spoza { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
 .lista-spoza li { display: grid; gap: 2px; }
 .lista-spoza small { color: var(--szary, #666); }
+
+/* ───── Ekran „Nowe”: wydarzenie + Na miejscu / Wysyłka ───── */
+.start h1 { margin-bottom: 12px; }
+.start-wyd .przyciski, .start-wyd > button { margin-top: 4px; }
+.start-przyciski { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 520px) { .start-przyciski { grid-template-columns: 1fr; } }
+.start-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 22px 20px; border-radius: var(--r-duzy);
+  text-decoration: none; min-height: 150px; justify-content: center; border: 2px solid transparent; }
+.start-btn b { font-family: var(--font-liczby); font-size: 30px; line-height: 1.1; }
+.start-btn small { font-size: 14px; opacity: .9; }
+.start-btn em { font-style: normal; font-size: 14px; font-weight: 700; margin-top: 6px; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,.25); }
+.start-ikona { font-size: 34px; line-height: 1; }
+.start-miejsce { background: var(--rzeka); color: #fff; }
+.start-wysylka { background: var(--kukurydza); color: #2a1f00; }
+.start-btn:active { transform: scale(.98); }
+
+/* ───── „Na miejscu” (prosty ekran w wariancie pełnym) ───── */
+.pr-kontekst { margin: 0 0 8px; font-size: 14px; color: var(--szary); }
+.pr-kontekst a { margin-left: 6px; }
+.pr-pelny .pr-kategorie { display: flex; overflow-x: auto; gap: 8px; padding-bottom: 4px; scrollbar-width: none; }
+.pr-pelny .pr-kat { flex: 0 0 auto; min-height: 46px; padding: 0 16px; font-size: 15px; white-space: nowrap; }
+.pr-spoza { margin: 0 0 12px; }
+.pr-k-nazwa small { display: block; font-size: 13px; font-weight: 400; color: var(--szary); }
+.pr-wa { border-color: var(--whatsapp) !important; color: var(--whatsapp) !important; }

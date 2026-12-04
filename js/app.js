@@ -5,6 +5,7 @@ import { gotowe, trybProsty } from './api.js';
 import { $, $$, toast, godzina, bezSkoku } from './util.js';
 import { wczytaj } from './dane.js';
 import { ekran as ekranNowe } from './nowe.js';
+import { ekran as ekranStart } from './start.js';
 import { ekran as ekranListy } from './lista.js';
 import { ekran as ekranZamowienia } from './zamowienie.js';
 import { ekran as ekranUstawien } from './ustawienia.js';
@@ -22,7 +23,9 @@ import { ileDoPotwierdzenia } from './lista.js';
 import { ADRES_STOISKA } from './konfiguracja.js';
 
 const TRASY = {
-  nowe: [ekranNowe, 'nowe', 'Nowe zamówienie'],
+  nowe: [ekranStart, 'nowe', 'Nowe zamówienie'],
+  miejsce: [ekranProsty, 'nowe', 'Na miejscu'],
+  paczka: [ekranNowe, 'nowe', 'Wysyłka'],
   lista: [ekranListy, 'lista', 'Zamówienia'],
   edytuj: [ekranNowe, 'lista', 'Edycja zamówienia'],
   zamowienie: [ekranZamowienia, 'lista', 'Zamówienie'],

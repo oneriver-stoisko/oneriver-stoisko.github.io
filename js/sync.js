@@ -20,8 +20,13 @@ export const KLUCZE = {
   USTAWIENIA: r => String(r.id),
   ZAPOTRZEBOWANIA: r => String(r.id),
   LISTA_MAILINGOWA: r => String(r.id),
+  // tylko zapis (nowe wydarzenie ze Stoiska trafia do Finansów); nie pobieramy ich przy synchronizacji
+  BUDZETY: r => String(r.id),
+  BUDZET_POZYCJE: r => String(r.id),
 };
-let kartyPobierane = Object.keys(KLUCZE);
+const TYLKO_ZAPIS = new Set(['BUDZETY', 'BUDZET_POZYCJE']);
+const pobieraneKarty = () => Object.keys(KLUCZE).filter(k => !TYLKO_ZAPIS.has(k));
+let kartyPobierane = pobieraneKarty();
 
 const sluchacze = new Set();
 let stan = { tryb: 'start', oczekujace: 0, oczekujaceKlucze: new Set(), ostatnia: null, blad: null };
@@ -106,7 +111,7 @@ export function synchronizuj({ pelna = false } = {}) {
     if (!polaczone()) { ustaw({ tryb: 'brak-ustawien', blad: null }); return; }
     if (!navigator.onLine) { ustaw({ tryb: 'offline', blad: null }); return; }
     ustaw({ tryb: 'praca', blad: null });
-    kartyPobierane = Object.keys(KLUCZE);
+    kartyPobierane = pobieraneKarty();
     try {
       let bladZapisu = null;
       await wyslijKolejke().catch(e => { if (e instanceof BladApi) bladZapisu = e.message; else throw e; });
