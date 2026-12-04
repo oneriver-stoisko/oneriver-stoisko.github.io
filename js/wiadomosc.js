@@ -4,7 +4,7 @@
 import { ustawienia } from './api.js';
 import { PLATNE_POZNIEJ, czyTransport, linkSledzeniaPrzewoznika, MIEDZYNARODOWY, czyInPost, linkRevolut, ZAPLATA_STALE } from './konfiguracja.js';
 import { kwotaTxt, iloscTxt, num } from './util.js';
-import { telefonE164, krotkiNumer } from './dane.js';
+import { telefonE164, krotkiNumer, kwotyPodmiotow, doZaplatyPodmiotow, kontoOfi } from './dane.js';
 
 export const linkSledzenia = (nr, przewoznik = 'InPost') => linkSledzeniaPrzewoznika(przewoznik, nr);
 
@@ -13,8 +13,9 @@ const MAKS_POZYCJI = 8;
 /** Strona „Dane do płatności” z przyciskami „Kopiuj” (numer zamówienia, kwota, konto, BLIK). Dane są w części po „#”,
  *  więc nie trafiają do żadnego serwera; strona działa bez logowania i bez internetu po stronie Stoiska. */
 const STRONA_PLATNOSCI = 'https://oneriver-stoisko.github.io/zaplata.html';
-export function linkPlatnosci(zam, kwota, eur, en, krotki = false) {
-  const { platnosc } = ustawienia();
+export function linkPlatnosci(zam, kwota, eur, en, krotki = false, kontoInne = null) {
+  // kontoInne – np. konto firmowe dla produktów OFI: tylko przelew (bez BLIK-a i Revoluta, które idą na prywatne konto)
+  const platnosc = kontoInne ? { odbiorca: kontoInne.odbiorca, konto: kontoInne.konto, adres: kontoInne.adres } : ustawienia().platnosc;
   const q = new URLSearchParams();
   q.set('n', zam.id);
   const k = Math.round(num(kwota) * 100) / 100;
@@ -123,6 +124,22 @@ function tresc(zam, pozycje, en) {
     if (platnosc.kontoEur) linie.push(`IBAN: ${platnosc.kontoEur}`);
     if (platnosc.swift) linie.push(`BIC/SWIFT: ${platnosc.swift}`);
     linie.push(`${T.kopiuj}: ${linkPlatnosci(zam, zam.suma_eur, true, en)}`);
+  } else if (doZaplaty > 0.005 && przelewyOfi(zam, pozycje, doZaplaty)) {
+    // produkty INCO i OFI: część OFI przelewem na konto firmowe, część INCO jak zwykle (BLIK, konto, Revolut)
+    const { dz, ofi } = przelewyOfi(zam, pozycje, doZaplaty);
+    const dwa = dz.INCO > 0.004;
+    linie.push(T.doZaplaty(kwotaTxt(Math.round(doZaplaty * 100) / 100), false));
+    if (dwa) {
+      linie.push(en ? 'Please make two transfers:' : 'Prosimy o dwa przelewy:');
+      linie.push(`1) ${kwotaTxt(dz.INCO)} – ${T.konto}: ${platnosc.konto} (${platnosc.odbiorca})`);
+      if (platnosc.blik) linie.push(`   ${en ? 'or' : 'albo'} ${T.blik}: ${platnosc.blik}`);
+      linie.push(`2) ${kwotaTxt(dz.OFI)} – ${T.konto}: ${ofi.konto} (${ofi.odbiorca})`);
+      linie.push(`${T.kopiuj}: 1) ${linkPlatnosci(zam, dz.INCO, false, en, true)}`);
+      linie.push(`2) ${linkPlatnosci(zam, dz.OFI, false, en, true, ofi)}`);
+    } else {
+      linie.push(`${T.konto}: ${ofi.konto} (${ofi.odbiorca})`);
+      linie.push(`${T.kopiuj}: ${linkPlatnosci(zam, dz.OFI, false, en, true, ofi)}`);
+    }
   } else if (doZaplaty > 0.005) {
     linie.push(T.doZaplaty(kwotaTxt(Math.round(doZaplaty * 100) / 100), false));
     if (platnosc.blik) linie.push(`${T.blik}: ${platnosc.blik}`);
@@ -132,6 +149,15 @@ function tresc(zam, pozycje, en) {
   }
   linie.push('', T.dzieki);
   return linie.join('\n');
+}
+
+/** Zamówienie w zł z produktami OFI i ustawionym kontem firmowym → { dz: kwoty do zapłaty INCO/OFI, ofi: konto } albo null. */
+function przelewyOfi(zam, pozycje, doZaplaty) {
+  if (zam.waluta === 'EUR') return null;
+  const ofi = kontoOfi();
+  if (!ofi) return null;
+  const dz = doZaplatyPodmiotow(kwotyPodmiotow(pozycje, zam.podmiot, zam.koszt_dostawy), doZaplaty);
+  return dz.OFI > 0.004 ? { dz, ofi } : null;
 }
 
 export function trescWiadomosci(zam, pozycje) {

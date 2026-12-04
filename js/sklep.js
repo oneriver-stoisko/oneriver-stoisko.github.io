@@ -2,7 +2,7 @@
 // grupy cenowe (np. Hurt −30%) i cennik wysyłek.
 
 import { $, esc, kwotaTxt, num, liczba, liczbaNaTekst, uuid, toast, okno, dataLok } from './util.js';
-import { dane, wczytaj, aktywny, kategorieFormularza, ustawienieTekst, pozycjeZamowienia } from './dane.js';
+import { dane, wczytaj, aktywny, kategorieFormularza, ustawienieTekst, pozycjeZamowienia, kontoOfi } from './dane.js';
 import { GRUPY_SPOZA, kartotekaSpoza, MAGAZYNY, STATUSY, czyTransport } from './konfiguracja.js';
 import { trescEppMM, naCp1250, FIRMA_INCO } from './epp.js';
 import { pobierzPlik } from './eksport-epp.js';
@@ -130,8 +130,8 @@ function render() {
 
     <article class="panel${bezGrupy.length ? ' wyroznij' : ''}" id="kartoteki-spoza">
       <h2>Kartoteki spoza cennika (Subiekt)</h2>
-      <p>Produkt spoza cennika sprzedajesz jako „+ Pozycja spoza cennika” (grupa, nazwa, cena). Na paragonie trafia na kartotekę grupy –
-        ${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'INCO').symbol)).join(', ')} – a nazwa i uwaga do uwag paragonu.</p>
+      <p>Produkt spoza cennika sprzedajesz jako „+ Pozycja spoza cennika” (podmiot, grupa, nazwa, cena). W Subiekcie trafia na kartotekę grupy –
+        INCO: ${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'INCO').symbol)).join(', ')}; OFI: ${GRUPY_SPOZA.map(g => esc(kartotekaSpoza(g, 'OFI').symbol)).join(', ')} – a nazwa i uwaga do uwag dokumentu.</p>
       <form data-forma="pw-spoza" class="edycja-wiersza">
         <div class="spoza-rzad">
           <label class="pole"><span class="etykieta">Magazyn</span><select name="magazyn">${MAGAZYNY.map(([m, n]) => `<option value="${m}">${esc(n)}</option>`).join('')}</select></label>
@@ -151,6 +151,17 @@ function render() {
       <h2>Grupy cenowe</h2>
       <p class="podpowiedz">Rabat grupy działa na cały katalog. Klientowi przypisujesz grupę w jego karcie; tam też ustawisz własny rabat albo ceny specjalne na wybrane produkty.</p>
       <div id="grupy">${htmlGrup()}</div>
+    </article>
+
+    <article class="panel${kontoOfi() ? '' : ' wyroznij'}" id="konto-ofi">
+      <h2>Konto firmowe (produkty OFI)</h2>
+      <p class="podpowiedz">Za produkty z cennika OFI klient płaci przelewem na to konto, za INCO – na konto z Ustawień (mBank). Zamówienie z produktami z obu firm ma dwa kody QR i dwa przelewy w wiadomości. Ustawienie jest wspólne dla wszystkich urządzeń.</p>
+      <form data-forma="konto-ofi" class="edycja-wiersza">
+        <label class="pole szeroka"><span class="etykieta">Odbiorca</span><input name="odbiorca" autocomplete="off" value="${esc(ustawienieTekst('odbiorca_ofi') || 'ONE RIVER sp. z o.o.')}"></label>
+        <label class="pole szeroka"><span class="etykieta">Numer konta (26 cyfr)</span><input name="konto" inputmode="numeric" autocomplete="off" value="${esc(kontoOfi()?.konto || ustawienieTekst('konto_ofi'))}" placeholder="00 0000 0000 0000 0000 0000 0000"></label>
+        <label class="pole szeroka"><span class="etykieta">Adres odbiorcy (nieobowiązkowo)</span><input name="adres" autocomplete="off" value="${esc(ustawienieTekst('adres_ofi'))}" placeholder="np. Nowogrodzka 64/43, 02-014 Warszawa"></label>
+        <div class="przyciski"><button type="submit">Zapisz konto</button></div>
+      </form>
     </article>
 
     <article class="panel">
@@ -186,6 +197,18 @@ async function submit(form) {
     if (!(n > 0)) { toast('Wpisz ilość.', 'blad'); return; }
     plikPwSpoza(f.magazyn.value, n);
     toast(`Pobrano plik: ${GRUPY_SPOZA.length} kartotek po ${n} szt. na magazyn ${f.magazyn.value}.`, 'ok');
+    return;
+  }
+  if (form.dataset.forma === 'konto-ofi') {
+    const konto = f.konto.value.replace(/\s+/g, '');
+    if (konto && !/^\d{26}$/.test(konto)) return toast('Numer konta ma 26 cyfr (bez PL).', 'blad');
+    await sync.zapisz([{ karta: 'USTAWIENIA', wiersze: [
+      { id: 'konto_ofi', tresc: konto, opis: 'Konto firmowe do przelewów za produkty OFI' },
+      { id: 'odbiorca_ofi', tresc: f.odbiorca.value.trim(), opis: 'Odbiorca przelewów za produkty OFI' },
+      { id: 'adres_ofi', tresc: f.adres.value.trim(), opis: 'Adres odbiorcy przelewów za produkty OFI' }] }]);
+    await wczytaj();
+    toast(konto ? 'Zapisano konto firmowe dla produktów OFI.' : 'Usunięto konto firmowe – całość płatności na konto z Ustawień.', 'ok');
+    render();
     return;
   }
   if (form.dataset.forma === 'transport') {

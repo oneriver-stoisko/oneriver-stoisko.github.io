@@ -3,7 +3,7 @@
 // forma płatności – i dopiero „Potwierdź” wysyła klientowi podsumowanie z danymi do płatności.
 
 import { $, $$, esc, kwotaTxt, iloscTxt, num, zaokr, liczba, liczbaNaTekst, dataKrotko, toast, okno } from './util.js';
-import { wczytaj, zamowienie, pozycjeZamowienia, klient, telefonE164, telefonCzytelny, opisCenKlienta } from './dane.js';
+import { wczytaj, zamowienie, pozycjeZamowienia, klient, telefonE164, telefonCzytelny, opisCenKlienta, kwotyPodmiotow, kwotyPodmiotowZamowienia } from './dane.js';
 import { STATUSY, PLATNE_POZNIEJ, FORMY, ETYKIETY_STATUSOW, OSOBY_WYSYLKI, czyTransport, czyInPost, magazynZam, ZNACZKI_MAGAZYNOW } from './konfiguracja.js';
 import { eksportujEpp } from './eksport-epp.js';
 import { ustawienia, wywolaj } from './api.js';
@@ -92,6 +92,7 @@ async function potwierdz(kanal, przycisk) {
       { karta: 'ZAMOWIENIA', wiersze: [{
         ...z, status: STATUSY.czeka, forma_platnosci: edycja.forma, wartosc_produktow: wartosc, koszt_dostawy: koszt,
         suma_brutto: zaokr(wartosc + koszt), podmiot: z.podmiot || u.podmiot, magazyn: z.magazyn || u.magazyn, ...eur,
+        ...(() => { const k = kwotyPodmiotow(pozycje, z.podmiot || u.podmiot, koszt); return { suma_inco: k.INCO, suma_ofi: k.OFI }; })(),
         koszt_do_ustalenia: z.koszt_do_ustalenia === 'tak' ? 'ustalono' : (z.koszt_do_ustalenia || ''),
       }] },
     ]);
@@ -178,7 +179,8 @@ function render(arg) {
           ${z.dostawa && !anulowane && !z.nr_przesylki && czyInPost(z.przewoznik) ? htmlInpost(z, k) : ''}
           ${z.nr_przesylki && !anulowane ? htmlPrzesylki(z) : ''}
           <dl class="info">
-            <div><dt>Wydarzenie</dt><dd>${esc([z.wydarzenie, z.magazyn, z.podmiot].filter(Boolean).join(' · ') || '—')}</dd></div>
+            <div><dt>Wydarzenie</dt><dd>${esc([z.wydarzenie, z.magazyn].filter(Boolean).join(' · ') || '—')}</dd></div>
+            <div><dt>Podmiot</dt><dd>${(() => { const k = kwotyPodmiotowZamowienia(z); return k.INCO > 0 && k.OFI > 0 ? `INCO ${esc(kwotaTxt(k.INCO))} · OFI ${esc(kwotaTxt(k.OFI))}` : (k.OFI > 0 ? 'OFI' : 'INCO'); })()}${z.epp_ofi ? ` <small>(OFI w Subiekcie: ${z.epp_ofi === 'RW' ? 'RW – uszkodzenie' : 'paragon'})</small>` : ''}</dd></div>
             ${z.uwagi ? `<div><dt>Uwagi</dt><dd>${esc(z.uwagi)}</dd></div>` : ''}
           </dl>
           ${nowe ? '' : `<form data-forma="paragon" class="z-przyciskiem">
@@ -327,7 +329,7 @@ async function klik(e) {
     try {
       const w = await eksportujEpp([z.id]);
       if (w.bledy.length) toast(w.bledy.join(' '), 'blad', 8000);
-      else { await wczytaj(); toast(`Pobrano plik EPP dla ${z.id}.`, 'ok'); render(biezace); }
+      else { await wczytaj(); toast(`Pobrano: ${w.pliki.join(', ')}`, 'ok', 6000); render(biezace); }
     } catch (err) { toast('Nie udało się utworzyć pliku: ' + err.message, 'blad'); }
     return;
   }

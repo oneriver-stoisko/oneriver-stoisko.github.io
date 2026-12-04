@@ -5,7 +5,7 @@
 import * as db from './db.js';
 import { ustawienia } from './api.js';
 import { num, zaokr, dataLok, dodajDni, normalizuj } from './util.js';
-import { KOLEJNOSC_KATEGORII, GRUPY_POZIOMOW, KATEGORIE_FORMULARZA_DOMYSLNE } from './konfiguracja.js';
+import { KOLEJNOSC_KATEGORII, GRUPY_POZIOMOW, KATEGORIE_FORMULARZA_DOMYSLNE, czyTransport } from './konfiguracja.js';
 
 export const dane = {
   zamowienia: [], pozycje: [], klienci: [], wszyscyKlienci: [], cennik: [], produkty: [], grupy: [], magazyny: [],
@@ -257,6 +257,48 @@ export function opisCenKlienta(k) {
 
 /** Wartość z karty USTAWIENIA (pusty tekst, gdy brak). */
 export const ustawienieTekst = id => dane.ustawienia.get(id) ?? '';
+
+// ───────────────────────── podmioty: INCO i OFI w jednym zamówieniu ─────────────────────────
+// Każda pozycja należy do jednego podmiotu: kartoteka zbiorcza – z przedrostka (INCO_…, OFI_…), produkt z katalogu –
+// OFI, gdy jest tylko w cenniku OFI; produkty z obu cenników i z cennika INCO – INCO (tam jest ich stan).
+// Transport idzie do INCO, a gdy w zamówieniu są same produkty OFI – do OFI.
+const jakoPodmiot = v => (String(v || '').toUpperCase() === 'OFI' ? 'OFI' : 'INCO');
+export function podmiotPozycji(p, domyslny = 'INCO') {
+  if (czyTransport(p.symbol)) return '';
+  const zapisany = String(p.podmiot || '').toUpperCase();
+  if (zapisany === 'INCO' || zapisany === 'OFI') return zapisany;
+  const m = /^(INCO|OFI)_\d\d_/.exec(String(p.symbol || ''));
+  if (m) return m[1];
+  const k = produktSymbolu(p.symbol);
+  if (k?.podmioty) return /INCO/.test(k.podmioty) ? 'INCO' : 'OFI';
+  return jakoPodmiot(domyslny);
+}
+/** Kwoty zamówienia na podmioty { INCO, OFI } z pozycji ({ symbol, podmiot, wartosc }); transport doliczony jak wyżej. */
+export function kwotyPodmiotow(pozycje, domyslny = 'INCO', kosztDostawy = 0) {
+  const k = { INCO: 0, OFI: 0 };
+  // zamówienia z formularza mają koszt dostawy tylko w nagłówku (bez pozycji TRAN)
+  let transport = pozycje.some(p => czyTransport(p.symbol) && p.status !== 'usunięta') ? 0 : num(kosztDostawy);
+  pozycje.filter(p => p.status !== 'usunięta').forEach(p => {
+    const pod = podmiotPozycji(p, domyslny);
+    if (pod) k[pod] += num(p.wartosc); else transport += num(p.wartosc);
+  });
+  if (k.OFI > 0 && !(k.INCO > 0)) k.OFI += transport; else k.INCO += transport;
+  return { INCO: zaokr(k.INCO), OFI: zaokr(k.OFI) };
+}
+/** Kwoty podmiotów zapisanego zamówienia. */
+export const kwotyPodmiotowZamowienia = z => kwotyPodmiotow(pozycjeZamowienia(z.id), z.podmiot, z.koszt_dostawy);
+/** Podział kwoty do zapłaty: część zapłacona na miejscu idzie najpierw na INCO, reszta OFI – na konto firmowe. */
+export function doZaplatyPodmiotow(kwoty, doZaplaty) {
+  const ofi = zaokr(Math.max(0, Math.min(kwoty.OFI, doZaplaty)));
+  return { INCO: zaokr(Math.max(0, doZaplaty - ofi)), OFI: ofi };
+}
+/** Konto firmowe do przelewów za produkty OFI (karta USTAWIENIA, wspólne dla urządzeń) albo null, gdy nie ustawione. */
+export function kontoOfi() {
+  const konto = String(ustawienieTekst('konto_ofi') || '').replace(/\s+/g, '');
+  if (!/^\d{26}$/.test(konto)) return null;
+  return { konto: konto.replace(/^(\d{2})(\d{4})(\d{4})(\d{4})(\d{4})(\d{4})(\d{4})$/, '$1 $2 $3 $4 $5 $6 $7'),
+    odbiorca: String(ustawienieTekst('odbiorca_ofi') || 'ONE RIVER sp. z o.o.'), adres: String(ustawienieTekst('adres_ofi') || '') };
+}
 
 export function kategorieFormularza() {
   const t = dane.ustawienia.get('kategorie_formularza');

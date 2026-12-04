@@ -7,7 +7,7 @@ import { ustawienia } from './api.js';
 import { STATUSY, MAGAZYNY, magazynZam, ZNACZKI_MAGAZYNOW } from './konfiguracja.js';
 import { etykietaStatusu } from './zamowienie.js';
 import * as sync from './sync.js';
-import { eksportujEpp } from './eksport-epp.js';
+import { eksportujEpp, dokumentyZamowienia, ofiJako, ustawOfiJako } from './eksport-epp.js';
 import { toast } from './util.js';
 
 // wybor: null albo Set numerów zamówień zaznaczonych do eksportu EPP
@@ -64,16 +64,23 @@ function htmlListy() {
 function htmlPaskaEpp() {
   if (!stan.wybor) return '';
   const n = stan.wybor.size;
-  const ile = {};
-  dane.zamowienia.filter(z => stan.wybor.has(String(z.id))).forEach(z => { const m = magazynZam(z); ile[m] = (ile[m] || 0) + 1; });
-  const podzial = Object.entries(ile).sort().map(([m, k]) => `<b>${m}</b>: ${k}`).join(' · ');
+  const jak = ofiJako();
+  const pliki = new Map();
+  dane.zamowienia.filter(z => stan.wybor.has(String(z.id))).forEach(z => {
+    (dokumentyZamowienia(z, jak).dokumenty || []).forEach(d => { const k = `${d.podmiot} ${d.typ === 'RW' ? 'RW (uszkodzenie)' : 'paragony'} · ${d.magazyn}`; pliki.set(k, (pliki.get(k) || 0) + 1); });
+  });
+  const podzial = [...pliki.entries()].sort().map(([k, ile]) => `<b>${esc(k)}</b>: ${ile}`).join('<br>');
   return `<div class="panel pasek-epp">
-      <p>Zaznacz zamówienia do pliku EPP. Plik wczytasz w Subiekcie: <b>Operacje → Odbierz z… → Plik EDI++</b>.</p>
-      ${n ? `<p class="podpowiedz">Zaznaczone wg magazynu: ${podzial}. Każdy magazyn to osobny plik (magazyn jest w nazwie pliku).</p>` : ''}
+      <p>Zaznacz zamówienia do plików EPP. Wczytasz je w Subiekcie danej firmy: <b>Operacje → Odbierz z… → Plik EDI++</b>.</p>
+      <div class="chipy male"><span class="etykieta-mag">Produkty OFI w Subiekcie jako:</span>
+        <button type="button" class="chip" data-akcja="epp-ofi" data-v="RW" aria-pressed="${jak === 'RW'}">RW – uszkodzenie</button>
+        <button type="button" class="chip" data-akcja="epp-ofi" data-v="PA" aria-pressed="${jak === 'PA'}">Paragon</button></div>
+      <p class="podpowiedz">Zamówienie z produktami INCO i OFI trafia do dwóch plików. W Stoisku całość zostaje sprzedażą.</p>
+      ${n ? `<p class="podpowiedz">Pliki do pobrania:<br>${podzial || '—'}</p>` : ''}
       <div class="przyciski">
         <button type="button" class="drugorzedny" data-akcja="epp-wszystkie">Zaznacz widoczne</button>
         <button type="button" class="drugorzedny" data-akcja="epp-zadne">Odznacz</button>
-        <button type="button" data-akcja="epp-pobierz"${n ? '' : ' disabled'}>Pobierz plik EPP (${n})</button>
+        <button type="button" data-akcja="epp-pobierz"${n ? '' : ' disabled'}>Pobierz pliki EPP (${n})</button>
       </div></div>`;
 }
 
@@ -115,11 +122,12 @@ async function klik(e) {
     }
     if (akcja === 'epp-wszystkie') { lista().filter(z => z.status !== STATUSY.anulowane).forEach(z => stan.wybor.add(String(z.id))); odswiezListe(); return; }
     if (akcja === 'epp-zadne') { stan.wybor.clear(); odswiezListe(); return; }
+    if (akcja === 'epp-ofi') { ustawOfiJako(a.dataset.v); $('#pasek-epp').innerHTML = htmlPaskaEpp(); return; }
     if (akcja === 'epp-pobierz') {
       a.disabled = true;
       try {
         const w = await eksportujEpp([...stan.wybor]);
-        if (w.wyeksportowane.length) toast(`Pobrano plik EPP: ${w.wyeksportowane.length} ${odmiana(w.wyeksportowane.length, 'zamówienie', 'zamówienia', 'zamówień')}.`, 'ok', 5000);
+        if (w.wyeksportowane.length) toast(`Pobrano ${w.pliki.length} ${odmiana(w.pliki.length, 'plik', 'pliki', 'plików')} EPP: ${w.wyeksportowane.length} ${odmiana(w.wyeksportowane.length, 'zamówienie', 'zamówienia', 'zamówień')}.`, 'ok', 5000);
         if (w.bledy.length) toast('Pominięto: ' + w.bledy.join(' '), 'blad', 9000);
         if (w.wyeksportowane.length) stan.wybor = null;
       } catch (err) { toast('Nie udało się utworzyć pliku: ' + err.message, 'blad'); }

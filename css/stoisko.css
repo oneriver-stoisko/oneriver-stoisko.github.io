@@ -779,14 +779,18 @@ a.dup-pasek { display: block; text-decoration: none; font-weight: 700; }
 .qr-link { text-align: center !important; margin: 4px 0 0 !important; font-size: 14px !important; }
 
 /* pozycja spoza cennika: grupa (kartoteka zbiorcza w Subiekcie) i uwaga */
-.poz-spoza { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 8px; }
+.poz-spoza { display: grid; grid-template-columns: minmax(80px, auto) minmax(0, 1fr); gap: 8px; margin-top: 8px; }
+.poz-spoza label:last-child { grid-column: 1 / -1; }
+.znak-ofi { color: var(--tekst-uwaga); }
+.qr-czesc { margin: 14px 0 4px; }
+.qr-czesc small { display: block; color: var(--szary); font-size: 13px; }
 .poz-spoza label { display: grid; gap: 2px; font-size: 12px; color: var(--szary, #666); }
 .poz-spoza select, .poz-spoza input { width: 100%; min-height: 38px; font: inherit; font-size: 15px; }
 .poz-spoza select.brak { outline: 2px solid var(--blad, #b3261e); }
 .spoza-okno { display: grid; gap: 10px; min-width: min(360px, 80vw); }
 .spoza-okno .spoza-rzad { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .spoza-okno select, .spoza-okno input { width: 100%; }
-@media (max-width: 420px) { .poz-spoza { grid-template-columns: 1fr; } }
+@media (max-width: 420px) { .poz-spoza { grid-template-columns: minmax(80px, auto) minmax(0, 1fr); } }
 #kartoteki-spoza .spoza-rzad { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .lista-spoza { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
 .lista-spoza li { display: grid; gap: 2px; }

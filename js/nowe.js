@@ -7,13 +7,13 @@
 import { $, $$, esc, zaokr, kwotaTxt, iloscTxt, liczba, liczbaNaTekst, uuid, dataLok, toast, num, odmiana, okno } from './util.js';
 import { htmlPodpowiedzi } from './podpowiedzi.js';
 import { dane, wczytaj, szukajProduktow, klientPoNazwie, kluczNazwy, nastepnyNumer, krotkiNumer, zapamietajNumer, klientPoTelefonie, telefonE164, klient as klientId,
-  produktSymbolu, cenaKlienta, opisCenKlienta, zamowienie, pozycjeZamowienia, ustawienieTekst } from './dane.js';
+  produktSymbolu, cenaKlienta, opisCenKlienta, zamowienie, pozycjeZamowienia, ustawienieTekst, podmiotPozycji, kwotyPodmiotow, doZaplatyPodmiotow, kontoOfi } from './dane.js';
 import { ustawienia, gotowe, wywolaj } from './api.js';
 import { FORMY, POBRANIE, STATUSY, OSOBY_WYSYLKI, SYMBOL_TRANSPORTU, TRANSPORT_DOMYSLNY, czyTransport, symbolMagazynu, MAGAZYNY, PRZEWOZNICY, MIEDZYNARODOWY, czyInPost } from './konfiguracja.js';
 import { rozpoznaj, wariantyPaczkomatu } from './inpost.js';
 import * as sync from './sync.js';
 import { linkPlatnosci } from './wiadomosc.js';
-import { linkRevolut, GRUPY_SPOZA, grupaSpoza, symbolSpoza, grupaSymbolu } from './konfiguracja.js';
+import { linkRevolut, GRUPY_SPOZA, grupaSpoza, symbolSpoza, grupaSymbolu, PODMIOTY } from './konfiguracja.js';
 
 // ───────────────────────── etapy na telefonie ─────────────────────────
 // Na telefonie zamówienie przechodzi się krokami (jak u Grażynki); na komputerze i tablecie w poziomie zostaje układ w dwóch kolumnach.
@@ -64,8 +64,7 @@ window.matchMedia(TELEFON).addEventListener?.('change', () => pokazEtap());
 // Przelew: kod QR w standardzie polskich banków (Związek Banków Polskich) – klient skanuje go w aplikacji banku
 // i przelew wypełnia się sam. Drugi kod otwiera stronę z danymi do przelewu i BLIK-a (przyciski „Kopiuj”).
 const bezOgonkow = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/Ł/g, 'L').replace(/[|]/g, ' ');
-function kodPrzelewu(kwota, tytul) {
-  const { platnosc } = ustawienia();
+function kodPrzelewu(kwota, tytul, platnosc = ustawienia().platnosc) {
   const nrb = String(platnosc.konto || '').replace(/\D/g, '');
   if (nrb.length !== 26 || !(kwota > 0) || kwota > 9999.99) return '';
   const grosze = String(Math.round(kwota * 100)).padStart(6, '0');
@@ -99,6 +98,19 @@ function zaladujQr() {
 // Linki (strona płatności, Revolut) z poziomem korekcji L – mniej kwadracików, łatwiej złapać aparatem;
 // kody przelewów (polski bank, SEPA) z poziomem M, jak wymagają ich standardy. Margines 4 – „cisza” wokół kodu.
 const svgQr = (qr, tekst, poziom = 'M') => { if (qr.stringToBytesFuncs?.['UTF-8']) qr.stringToBytes = qr.stringToBytesFuncs['UTF-8']; const q = qr(0, poziom); q.addData(tekst, 'Byte'); q.make(); return q.createSvgTag({ cellSize: 6, margin: 4, scalable: true }); };
+/** Przelewy do zrobienia: jeden na konto z Ustawień albo – gdy w zamówieniu są produkty OFI – osobny na konto firmowe. */
+function przelewyDoZaplaty(doZaplaty) {
+  const { platnosc } = ustawienia();
+  const ofi = kontoOfi();
+  const dz = doZaplatyPodmiotow(kwotyKoszyka(), doZaplaty);
+  if (s.waluta === 'EUR' || !ofi || !(dz.OFI > 0)) return { lista: [{ podmiot: '', kwota: doZaplaty, platnosc }], brakKontaOfi: s.waluta !== 'EUR' && !ofi && dz.OFI > 0 };
+  return { lista: [
+    { podmiot: 'INCO', kwota: dz.INCO, platnosc },
+    { podmiot: 'OFI', kwota: dz.OFI, platnosc: { odbiorca: ofi.odbiorca, konto: ofi.konto, adres: ofi.adres }, konto: ofi },
+  ].filter(x => x.kwota > 0.004) };
+}
+const koncowkaKonta = k => String(k || '').replace(/\D/g, '').slice(-4);
+
 async function pokazQrPlatnosci() {
   const kw = kwotyPlatnosci();
   const doZaplaty = zaokr(suma() - zaplaconoNaMiejscu(kw));
@@ -109,35 +121,45 @@ async function pokazQrPlatnosci() {
   try { qr = await zaladujQr(); } catch (err) { toast(err.message, 'blad', 5000); return; }
   if (!(kursEur() > 0) || kursZapisany()?.pobrano !== dataLok()) await pobierzKurs();
   const zamEur = s.waluta === 'EUR';
+  const { lista: przelewy, brakKontaOfi } = przelewyDoZaplaty(doZaplaty);
+  const dwa = przelewy.length > 1 || przelewy[0].podmiot === 'OFI';     // osobne konto dla OFI
+  const doINCO = zaokr(przelewy.filter(x => x.podmiot !== 'OFI').reduce((a, x) => a + x.kwota, 0));
   // kwota w euro: w zamówieniu w euro – kwota z zamówienia (bez części zapłaconej na miejscu); w złotówkach – po kursie NBP
   const doZaplatyEur = zamEur && isFinite(sumaEur()) ? Math.max(0, Math.round(sumaEur() * (doZaplaty / suma()) * 100) / 100)
     : kursEur() > 0 ? Math.ceil(doZaplaty / kursEur()) : NaN;
-  const przelew = zamEur ? '' : kodPrzelewu(doZaplaty, numer);
-  const sepa = isFinite(doZaplatyEur) ? kodSepa(doZaplatyEur, numer) : '';
-  const revolut = linkRevolut(platnosc.revolut);
+  const kody = przelewy.map(x => ({ ...x, kod: zamEur ? '' : kodPrzelewu(x.kwota, numer, x.platnosc),
+    strona: linkPlatnosci({ id: numer }, zamEur ? doZaplatyEur : x.kwota, zamEur, zamEur, true, x.konto) }));
+  const przelew = kody.every(x => x.kod);
+  const sepa = !dwa && isFinite(doZaplatyEur) ? kodSepa(doZaplatyEur, numer) : '';
+  const revolut = doINCO > 0 ? linkRevolut(platnosc.revolut) : '';
+  const kwotaRevolut = dwa ? doINCO : doZaplaty;
   // zakładka na start: Revolut, gdy klient płaci Revolutem; zamówienie w euro – SEPA; inaczej przelew w polskiej aplikacji banku
   const start = revolut && kw.some(p => p.forma === 'Revolut' && !p.zaplacone) ? 'revolut' : zamEur && sepa ? 'sepa' : przelew ? 'bank' : 'strona';
-  const strona = linkPlatnosci({ id: numer }, zamEur ? doZaplatyEur : doZaplaty, zamEur, zamEur, true);
+  const strona = kody[0].strona;
   const euroTxt = v => v.toFixed(2).replace('.', ',') + ' €';
+  const opisPrzelewu = (x, i) => dwa ? `<p class="qr-czesc"><b>${kody.length > 1 ? `Przelew ${i + 1} z ${kody.length}: ` : ''}${esc(kwotaTxt(x.kwota))}</b>
+    <small>${x.podmiot === 'OFI' ? 'produkty OFI → konto firmowe' : 'produkty INCO'} · ${esc(x.platnosc.odbiorca || '')} …${esc(koncowkaKonta(x.platnosc.konto))}</small></p>` : '';
   const html = `<div class="qr-platnosc">
-    <p class="qr-kwota">${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(doZaplaty))}<small>zamówienie ${esc(numer)}${krotkiNumer(numer) !== numer ? ` · w tytule wystarczy <b>${esc(krotkiNumer(numer))}</b>` : ''}${!zamEur && isFinite(doZaplatyEur) ? ` · ≈ ${esc(euroTxt(doZaplatyEur))}` : ''}</small></p>
+    <p class="qr-kwota">${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(doZaplaty))}<small>zamówienie ${esc(numer)}${krotkiNumer(numer) !== numer ? ` · w tytule wystarczy <b>${esc(krotkiNumer(numer))}</b>` : ''}${!zamEur && !dwa && isFinite(doZaplatyEur) ? ` · ≈ ${esc(euroTxt(doZaplatyEur))}` : ''}</small></p>
+    ${kody.length > 1 ? `<p class="pasek-info">Produkty INCO i OFI – klient robi <b>dwa przelewy</b>: ${kody.map(x => `${esc(kwotaTxt(x.kwota))} (${x.podmiot})`).join(' + ')}. Najpierw pierwszy kod, potem drugi.</p>` : ''}
+    ${brakKontaOfi ? '<p class="pasek-info blad">W zamówieniu są produkty OFI, ale nie ma konta firmowego – całość idzie na konto z Ustawień. Wpisz konto w Sklep → „Konto firmowe (produkty OFI)”.</p>' : ''}
     <div class="chipy male qr-zakladki">
       ${przelew ? `<button type="button" class="chip" data-qr="bank" aria-pressed="${start === 'bank'}">Polski bank</button>` : ''}
       ${sepa ? `<button type="button" class="chip" data-qr="sepa" aria-pressed="${start === 'sepa'}">Bank zagraniczny (SEPA €)</button>` : ''}
-      <button type="button" class="chip" data-qr="strona" aria-pressed="${start === 'strona'}">${zamEur ? 'Dane do przelewu' : 'BLIK i dane do przelewu'}</button>
+      <button type="button" class="chip" data-qr="strona" aria-pressed="${start === 'strona'}">${zamEur ? 'Dane do przelewu' : dwa ? 'Dane do przelewów' : 'BLIK i dane do przelewu'}</button>
       ${revolut ? `<button type="button" class="chip" data-qr="revolut" aria-pressed="${start === 'revolut'}">Revolut</button>` : ''}
     </div>
     ${sepa ? `<div class="qr-kod" data-qr-kod="sepa" ${start === 'sepa' ? '' : 'hidden'}>${svgQr(qr, sepa)}
       <p>Dla klienta z zagranicy: skanuje kod <b>w aplikacji swojego banku</b> („Scan & pay”, „GiroCode”, „Photo transfer”) – przelew SEPA w euro wypełni się sam: <b>${esc(euroTxt(doZaplatyEur))}</b> na Twoje konto EUR, w tytule numer zamówienia.
       Działa w wielu bankach strefy euro (np. w Niemczech, Austrii, Holandii, Belgii), ale nie we wszystkich – gdy bank nie czyta kodu, użyj zakładki Revolut albo „Dane do przelewu”.${zamEur ? '' : ` Kwota po kursie NBP ${esc(String(kursEur()).replace('.', ','))} zł, zaokrąglona w górę.`}</p></div>` : ''}
-    ${przelew ? `<div class="qr-kod" data-qr-kod="bank" ${start === 'bank' ? '' : 'hidden'}>${svgQr(qr, przelew)}
+    ${przelew ? `<div class="qr-kod" data-qr-kod="bank" ${start === 'bank' ? '' : 'hidden'}>${kody.map((x, i) => opisPrzelewu(x, i) + svgQr(qr, x.kod)).join('')}
       <p>Klient skanuje kod <b>w aplikacji swojego banku</b> (opcja „Skanuj”, „Płatność QR” albo „Zdjęcie faktury”) – przelew wypełni się sam: odbiorca, konto, kwota i tytuł.</p></div>` : ''}
-    <div class="qr-kod" data-qr-kod="strona" ${start === 'strona' ? '' : 'hidden'}>${svgQr(qr, strona, 'L')}
-      <p>Klient skanuje kod <b>aparatem telefonu</b> – otworzy się strona ${zamEur ? 'po angielsku z IBAN-em, BIC-iem' : `z numerem do BLIK-a${platnosc.blik ? ` (${esc(platnosc.blik)})` : ''}, numerem konta`}, kwotą i tytułem do skopiowania jednym dotknięciem.</p></div>
+    <div class="qr-kod" data-qr-kod="strona" ${start === 'strona' ? '' : 'hidden'}>${kody.map((x, i) => opisPrzelewu(x, i) + svgQr(qr, x.strona, 'L')).join('')}
+      <p>Klient skanuje kod <b>aparatem telefonu</b> – otworzy się strona ${zamEur ? 'po angielsku z IBAN-em, BIC-iem' : dwa ? 'z numerem konta' : `z numerem do BLIK-a${platnosc.blik ? ` (${esc(platnosc.blik)})` : ''}, numerem konta`}, kwotą i tytułem do skopiowania jednym dotknięciem.${dwa && doINCO > 0 && platnosc.blik ? ` Część INCO można zapłacić też BLIK-iem na telefon ${esc(platnosc.blik)}.` : ''}</p></div>
     ${revolut ? `<div class="qr-kod" data-qr-kod="revolut" ${start === 'revolut' ? '' : 'hidden'}>${svgQr(qr, revolut, 'L')}
       <p class="qr-link">kod prowadzi do: <a href="${esc(revolut)}" target="_blank" rel="noopener">${esc(revolut.replace('https://', ''))}</a></p>
       <p class="qr-opis-revolut">W opisie płatności wpisz:<b>${esc(krotkiNumer(numer))}</b>${krotkiNumer(numer) !== numer ? `<small>(pełny numer ${esc(numer)})</small>` : ''}</p>
-      <p>Klient skanuje kod <b>zwykłym aparatem telefonu</b> (nie skanerem w aplikacji Revolut – ten czyta tylko kody Revoluta) i dotyka linku – otworzy się płatność do Ciebie w Revolucie. Kwotę <b>${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(doZaplaty))}</b> i numer zamówienia (powyżej) wpisuje sam – Revolut nie pozwala podać ich w kodzie.</p>
+      <p>Klient skanuje kod <b>zwykłym aparatem telefonu</b> (nie skanerem w aplikacji Revolut – ten czyta tylko kody Revoluta) i dotyka linku – otworzy się płatność do Ciebie w Revolucie. Kwotę <b>${esc(zamEur ? euroTxt(doZaplatyEur) : kwotaTxt(kwotaRevolut))}</b>${dwa ? ' (tylko część INCO – część OFI przelewem na konto firmowe)' : ''} i numer zamówienia (powyżej) wpisuje sam – Revolut nie pozwala podać ich w kodzie.</p>
       <details class="qr-revolut-strona"><summary>Klient woli skopiować numer? Pokaż kod do strony z numerem</summary>${svgQr(qr, strona + '&m=r', 'L')}
         <p>Ten kod skanuje się <b>aparatem telefonu</b> (nie w Revolucie) – otworzy stronę z numerem do skopiowania i przyciskiem „Otwórz Revolut”.</p></details></div>` : ''}
   </div>`;
@@ -205,6 +227,13 @@ function kosztTransportu() {
   return isFinite(v) ? zaokr(v) : NaN;
 }
 const suma = () => zaokr(sumaProduktow() + (isFinite(kosztTransportu()) ? kosztTransportu() : 0));
+/** Podmiot pozycji koszyka: spoza cennika – wybrany przy pozycji, z katalogu – wg cennika (tylko OFI → OFI, inaczej INCO). */
+const podmiotDomyslny = () => (String(ustawienia().podmiot || '').toUpperCase() === 'OFI' ? 'OFI' : 'INCO');
+const podmiotKoszyka = p => (p.symbol ? podmiotPozycji({ symbol: p.symbol }) : (p.podmiot === 'OFI' || p.podmiot === 'INCO' ? p.podmiot : podmiotDomyslny()));
+/** Kwoty INCO i OFI w koszyku (transport do INCO, a przy samych produktach OFI – do OFI). */
+const kwotyKoszyka = () => kwotyPodmiotow([
+  ...s.koszyk.map(p => ({ symbol: p.symbol || 'X', podmiot: podmiotKoszyka(p), wartosc: isFinite(wartosc(p)) ? wartosc(p) : 0 })),
+  { symbol: SYMBOL_TRANSPORTU, wartosc: isFinite(kosztTransportu()) ? kosztTransportu() : 0 }]);
 
 // ───────────────────────── euro i język wiadomości ─────────────────────────
 // Zamówienie w EUR: ceny z katalogu (zł) przeliczone po kursie NBP i zaokrąglone do pełnych euro; kwotę można poprawić.
@@ -305,7 +334,7 @@ function htmlPozycji(p) {
   return `<li data-k="${esc(p.k)}">
     <div class="poz-gora">
       ${p.symbol
-        ? `<span class="poz-nazwa">${esc(p.nazwa)}<small>${esc(p.symbol)} · cennik ${esc(kwotaTxt(num(p.cena_cennik)))}${cenaBazowa(p) !== num(p.cena_cennik) ? ' · dla klienta ' + esc(kwotaTxt(cenaBazowa(p))) : ''}</small></span>`
+        ? `<span class="poz-nazwa">${esc(p.nazwa)}<small>${esc(p.symbol)}${podmiotKoszyka(p) === 'OFI' ? ' · <b class="znak-ofi">OFI</b>' : ''} · cennik ${esc(kwotaTxt(num(p.cena_cennik)))}${cenaBazowa(p) !== num(p.cena_cennik) ? ' · dla klienta ' + esc(kwotaTxt(cenaBazowa(p))) : ''}</small></span>`
         : `<label class="poz-nazwa"><span class="sr">Nazwa</span><input data-pole="nazwa" value="${esc(p.nazwa)}" placeholder="Nazwa produktu" autocomplete="off"></label>`}
       <button type="button" class="usun" data-akcja="usun" aria-label="Usuń ${esc(p.nazwa || 'pozycję')}">×</button>
     </div>
@@ -321,6 +350,7 @@ function htmlPozycji(p) {
       <b class="poz-wartosc">${isFinite(w) ? esc(kwotaTxt(w)) : '—'}</b>
     </div>
     ${p.symbol ? '' : `<div class="poz-spoza">
+      <label><span>Podmiot</span><select data-pole="podmiot-spoza">${PODMIOTY.map(x => `<option${x === podmiotKoszyka(p) ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
       <label><span>Grupa w Subiekcie</span><select data-pole="spoza"${p.spoza ? '' : ' class="brak"'}>${p.spoza ? '' : '<option value="">– wybierz –</option>'}${GRUPY_SPOZA.map(g =>
         `<option value="${g.k}"${g.k === p.spoza ? ' selected' : ''}>${esc(g.k + ' ' + g.nazwa)}</option>`).join('')}</select></label>
       <label><span>Uwaga</span><input data-pole="uwaga" value="${esc(p.uwaga || '')}" placeholder="np. kolor, rozmiar, od kogo" autocomplete="off"></label></div>`}
@@ -415,7 +445,10 @@ function htmlPlatnosci() {
     </div>`).join('')}
     <button type="button" class="link" data-akcja="podziel">+ Podziel płatność</button>
     <p class="podpowiedz" id="opis-platnosci">${razem - zapl > 0.005
-      ? `Zapłacone teraz: ${kwotaTxt(zapl)} · do zapłaty: <b>${kwotaTxt(zaokr(razem - zapl))}</b> – w wiadomości będą dane do przelewu i BLIK.`
+      ? `Zapłacone teraz: ${kwotaTxt(zapl)} · do zapłaty: <b>${kwotaTxt(zaokr(razem - zapl))}</b> – ${(() => { const { lista, brakKontaOfi } = przelewyDoZaplaty(zaokr(razem - zapl));
+          return lista.length > 1 ? `dwa przelewy: ${lista.map(x => `${kwotaTxt(x.kwota)} ${x.podmiot === 'OFI' ? 'OFI na konto firmowe' : 'INCO'}`).join(' + ')}.`
+            : lista[0].podmiot === 'OFI' ? 'produkty OFI – przelew na konto firmowe.'
+            : brakKontaOfi ? 'w wiadomości będą dane do przelewu i BLIK. <b class="blad">Produkty OFI: brak konta firmowego (Sklep → Konto firmowe).</b>' : 'w wiadomości będą dane do przelewu i BLIK.'; })()}`
       : 'Całość zapłacona – wiadomość będzie potwierdzeniem zakupu.'}</p>
     ${razem - zapl > 0.005 && kw.some(p => p.forma !== POBRANIE) ? `<button type="button" class="drugorzedny szeroki qr-przycisk" data-akcja="qr-platnosc">📱 Pokaż klientowi kod QR do zapłaty (${s.waluta === 'EUR' ? 'przelew €, Revolut' : 'BLIK, przelew, Revolut'})</button>` : ''}`;
 }
@@ -698,6 +731,7 @@ function wejscie(e) {
     if (pole === 'nazwa') p.nazwa = v;
     if (pole === 'uwaga') p.uwaga = v;
     if (pole === 'spoza') { p.spoza = v; p.grupa = grupaSpoza(v)?.nazwa || ''; e.target.classList.toggle('brak', !v); }
+    if (pole === 'podmiot-spoza') { p.podmiot = v === 'OFI' ? 'OFI' : 'INCO'; ostatniPodmiotSpoza = p.podmiot; odswiezPlatnosci(); }
     odswiezPozycje(li, p);
   }
   zachowaj();
@@ -727,9 +761,12 @@ function zmiana(e) {
 
 /** Pozycja spoza cennika: od razu okno z grupą (kartoteka zbiorcza w Subiekcie), nazwą, ceną, ilością i uwagą. */
 let ostatniaGrupaSpoza = '';
+let ostatniPodmiotSpoza = '';
 async function dodajSpoza(w = {}) {
   const g = w.spoza ?? ostatniaGrupaSpoza;
+  const pod = w.podmiot || ostatniPodmiotSpoza || podmiotDomyslny();
   const html = `<div class="spoza-okno">
+    <div class="chipy male"><span class="etykieta-mag">Podmiot:</span>${PODMIOTY.map(x => `<label class="przelacznik"><input type="radio" name="podmiot" value="${x}"${x === pod ? ' checked' : ''}> ${x}</label>`).join('')}</div>
     <label class="pole"><span class="etykieta">Grupa w Subiekcie</span>
       <select name="spoza">${g ? '' : '<option value="">– wybierz –</option>'}${GRUPY_SPOZA.map(x => `<option value="${x.k}"${x.k === g ? ' selected' : ''}>${esc(x.k + ' ' + x.nazwa)}</option>`).join('')}</select></label>
     <label class="pole"><span class="etykieta">Nazwa produktu</span><input name="nazwa" value="${esc(w.nazwa || '')}" autocomplete="off" placeholder="np. Kolczyki z piór"></label>
@@ -743,13 +780,15 @@ async function dodajSpoza(w = {}) {
   const ok = await okno('Pozycja spoza cennika', html, [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Dodaj', wartosc: true, klasa: 'glowny' }]);
   const f = $('#okno form');
   const v = n => String(f?.elements[n]?.value || '').trim();
-  const dane = { spoza: v('spoza'), nazwa: v('nazwa'), cena: v('cena'), ilosc: v('ilosc') || '1', uwaga: v('uwaga') };
+  const dane = { spoza: v('spoza'), nazwa: v('nazwa'), cena: v('cena'), ilosc: v('ilosc') || '1', uwaga: v('uwaga'),
+    podmiot: f?.querySelector('[name=podmiot]:checked')?.value === 'OFI' ? 'OFI' : 'INCO' };
   if (!ok) return;
   const c = liczba(dane.cena), n = liczba(dane.ilosc);
   const blad = !dane.spoza ? 'Wybierz grupę.' : !dane.nazwa ? 'Wpisz nazwę produktu.' : !(isFinite(c) && c >= 0 && dane.cena) ? 'Wpisz cenę.' : !(n > 0) ? 'Sprawdź ilość.' : '';
   if (blad) { dodajSpoza({ ...dane, blad }); return; }
   ostatniaGrupaSpoza = dane.spoza;
-  s.koszyk.push({ k: uuid(), symbol: '', spoza: dane.spoza, nazwa: dane.nazwa, grupa: grupaSpoza(dane.spoza)?.nazwa || '', jm: 'szt.', cena_cennik: '',
+  ostatniPodmiotSpoza = dane.podmiot;
+  s.koszyk.push({ k: uuid(), symbol: '', spoza: dane.spoza, podmiot: dane.podmiot, nazwa: dane.nazwa, grupa: grupaSpoza(dane.spoza)?.nazwa || '', jm: 'szt.', cena_cennik: '',
     iloscTxt: liczbaNaTekst(n), cenaTxt: liczbaNaTekst(c), uwaga: dane.uwaga });
   odswiezKoszyk(); zachowaj();
   toast(`Dodano: ${dane.nazwa} – ${kwotaTxt(zaokr(c * n))}`, 'ok', 2500);
@@ -901,7 +940,7 @@ function zaladujDoEdycji(id) {
   s = {
     ...pusty(), tryb: 'edycja', edytowane: z.id, typ: z.typ === 'wysylka' || trans || z.dostawa ? 'wysylka' : 'miejsce',
     koszyk: poz.filter(p => !czyTransport(p.symbol)).map(p => ({
-      k: uuid(), posId: p.id, ...(grupaSymbolu(p.symbol) ? { symbol: '', spoza: grupaSymbolu(p.symbol).k } : { symbol: p.symbol || '' }), uwaga: p.uwagi || '',
+      k: uuid(), posId: p.id, ...(grupaSymbolu(p.symbol) ? { symbol: '', spoza: grupaSymbolu(p.symbol).k, podmiot: podmiotPozycji(p, z.podmiot) } : { symbol: p.symbol || '' }), uwaga: p.uwagi || '',
       nazwa: p.nazwa, grupa: p.kategoria || '', jm: p.jm || 'szt.',
       cena_cennik: p.cena_cennik === '' ? '' : num(p.cena_cennik), iloscTxt: liczbaNaTekst(num(p.ilosc)),
       cenaTxt: p.symbol && p.cena_cennik !== '' && num(p.cena) === cenaKlienta(k, p.symbol, num(p.cena_cennik)) ? '' : liczbaNaTekst(num(p.cena)),
@@ -992,7 +1031,7 @@ async function zapiszStan() {
     const wierszPoz = (id, p) => {
       const c = cena(p);
       const cennik = p.cena_cennik === '' ? '' : num(p.cena_cennik);
-      return { id, zamowienie_id: numer, symbol: p.symbol || symbolSpoza(p.spoza, stare?.podmiot || u.podmiot), nazwa: String(p.nazwa).trim(),
+      return { id, zamowienie_id: numer, symbol: p.symbol || symbolSpoza(p.spoza, podmiotKoszyka(p)), podmiot: podmiotKoszyka(p), nazwa: String(p.nazwa).trim(),
         kategoria: p.grupa || '', podkategoria: '', uwagi: p.symbol ? '' : String(p.uwaga || '').trim(),
         ilosc: ilosc(p), jm: p.jm || 'szt.', cena_cennik: cennik, cena: c, cena_reczna: cennik === '' || Math.abs(cennik - c) >= 0.005,
         wartosc: wartosc(p), status: '' };
@@ -1007,7 +1046,7 @@ async function zapiszStan() {
     if (s.typ === 'wysylka' && !odbiorcaPlaci()) {
       const id = s.transPosId && istniejace.some(x => x.id === s.transPosId) ? s.transPosId : noweId();
       uzyteId.add(id);
-      paczki.ZAMOWIENIA_POZ.push({ id, zamowienie_id: numer, symbol: SYMBOL_TRANSPORTU, nazwa: 'Transport', kategoria: 'Usługi', podkategoria: '',
+      paczki.ZAMOWIENIA_POZ.push({ id, zamowienie_id: numer, symbol: SYMBOL_TRANSPORTU, podmiot: '', nazwa: 'Transport', kategoria: 'Usługi', podkategoria: '',
         ilosc: 1, jm: 'szt.', cena_cennik: '', cena: transport, cena_reczna: false, wartosc: transport, status: '' });
     }
     istniejace.filter(p => !uzyteId.has(p.id)).forEach(p => paczki.ZAMOWIENIA_POZ.push({ ...p, status: 'usunięta' }));
@@ -1018,9 +1057,11 @@ async function zapiszStan() {
     const formy = [...new Set(kw.filter(p => p.kwota > 0).map(p => p.forma))];
     const sumaFormy = f => zaokr(kw.filter(p => p.forma === f).reduce((a, p) => a + p.kwota, 0));
     const wysylka = s.typ === 'wysylka';
+    const kp = kwotyKoszyka();
     paczki.ZAMOWIENIA.push({
       ...(stare || {}),
-      id: numer, urzadzenie: stare?.urzadzenie || u.kto, podmiot: stare?.podmiot || u.podmiot, zrodlo: stare?.zrodlo || 'stoisko',
+      // podmiot zamówienia: INCO, a gdy są w nim same produkty OFI – OFI; kwoty obu części w suma_inco / suma_ofi
+      id: numer, urzadzenie: stare?.urzadzenie || u.kto, podmiot: kp.OFI > 0 && !(kp.INCO > 0) ? 'OFI' : 'INCO', suma_inco: kp.INCO, suma_ofi: kp.OFI, zrodlo: stare?.zrodlo || 'stoisko',
       data: s.data || stare?.data || dataLok(), klient_id: klientIdZ, klient_nowy: stare ? stare.klient_nowy : nowy,
       wydarzenie: stare?.wydarzenie ?? u.wydarzenie, wydarzenie_id: stare ? (stare.wydarzenie_id || '') : (u.wydarzenie_id || ''), magazyn: magazynZamowienia(),
       typ: wysylka ? 'wysylka' : 'miejsce',
