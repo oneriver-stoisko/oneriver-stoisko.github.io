@@ -20,7 +20,7 @@ import { ekran as ekranMailingu } from './mailing.js';
 import { ekran as ekranInwentaryzacji, ileInwentaryzacji } from './inwentaryzacja.js';
 import { ustawZnaczek, odswiezCichutko } from './powiadomienia.js';
 import { ileDoPotwierdzenia } from './lista.js';
-import { ADRES_STOISKA } from './konfiguracja.js';
+import { ADRES_STOISKA, LICZENIE_U_GRAZYNKI } from './konfiguracja.js';
 
 const TRASY = {
   nowe: [ekranStart, 'nowe', 'Nowe zamówienie'],
@@ -41,7 +41,8 @@ const TRASY = {
   mailing: [ekranMailingu, 'mailing', 'Lista mailingowa'],
   inwentaryzacja: [ekranInwentaryzacji, 'inwentaryzacja', 'Inwentaryzacja'],
 };
-const TRASY_PROSTE = ['prosty', 'wysylki', 'potrzebuje', 'inwentaryzacja', 'instrukcje', 'ustawienia'];
+const TRASY_PROSTE = ['prosty', 'wysylki', 'potrzebuje', ...(LICZENIE_U_GRAZYNKI ? ['inwentaryzacja'] : []), 'instrukcje', 'ustawienia'];
+if (!LICZENIE_U_GRAZYNKI) document.querySelector('.nawigacja [data-widok="inwentaryzacja"]')?.remove();
 
 let aktywny = null;
 window.addEventListener('or-zmiana-roli', () => { location.hash = trybProsty() ? '#prosty' : '#nowe'; render(); });

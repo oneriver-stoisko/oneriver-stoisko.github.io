@@ -1,13 +1,11 @@
 // Inwentaryzacja magazynu GR (Grażynka).
-// Grażynka (tryb prosty, zakładka „Liczenie”): lista produktów, które wg systemu ma na stanie, z podpowiedzią
-// „powinno być”; jednym dotknięciem „Zgadza się” albo wpisuje policzoną liczbę. Postęp zapisuje się w telefonie.
-// Na końcu podsumowanie różnic i wysłanie. Darius (pełne Stoisko, Sklep → Inwentaryzacja): różnice z wartością,
-// zatwierdzenie, arkusz do PDF (drukuj → zapisz jako PDF), pliki EPP do Subiekta: PW (nadwyżki) i RW (braki),
-// albo prośba o ponowne liczenie.
-// Zapis: karta ZAPOTRZEBOWANIA, typ „inwentaryzacja” (statusy: policzone → zatwierdzone; ponownie – do poprawy).
-// Pozycje (JSON): [{ s: symbol, n: nazwa, sys: stan systemowy przy liczeniu, p: policzono }]
+// Teraz: Grażynka liczy na kartce (arkusz do druku), Darius wpisuje ilości w pełnym Stoisku (Sklep → Inwentaryzacja).
+// Stan księgowy liczony na dzień spisu (import stanów z Subiekta + ruchy z aplikacji po imporcie), pliki EPP PW/RW z datą spisu.
+// Tryb Grażynki (zakładka „Liczenie”) zostaje w kodzie, wyłączony flagą LICZENIE_U_GRAZYNKI w konfiguracja.js.
+// Grażynka (tryb prosty): lista produktów z podpowiedzią „powinno być”; „Zgadza się” albo wpisana liczba; postęp w telefonie.
+// Pozycje (JSON): [{ s: symbol, n: nazwa, imp: stan z importu, sys: stan księgowy (na dzień spisu), p: policzono }]
 
-import { $, esc, liczba, liczbaNaTekst, uuid, toast, okno, normalizuj, bezSkoku, dataLok, kwotaTxt } from './util.js';
+import { $, esc, liczba, liczbaNaTekst, uuid, toast, okno, normalizuj, bezSkoku, dataLok, kwotaTxt, num } from './util.js';
 import { dane } from './dane.js';
 import { trybProsty, nazwaUzytkownika, ustawienia } from './api.js';
 import { KATEGORIE } from './prosty.js';
@@ -238,58 +236,293 @@ function zmianaProsta(e) {
 }
 
 // ═════════════════════════ Darius ═════════════════════════
+// Inwentaryzacja „z kartki” (wzór: Subiekt GT – arkusz spisu z natury, stan księgowy na dzień spisu, różnice → PW/RW):
+//  1. Nowa inwentaryzacja: data i godzina spisu (stan na dzień) oraz data importu stanów z Subiekta do arkusza Magazyn.
+//  2. Arkusz do liczenia do druku – bez stanów (liczy się „na ślepo”), w tej samej kolejności co ekran wpisywania.
+//  3. Stan księgowy na dzień spisu = stan z importu + ruchy z aplikacji po imporcie, do chwili spisu:
+//     sprzedaż z magazynu GR, której nie było jeszcze w Subiekcie przy imporcie, i przesunięcia MM. Każdy ruch można odznaczyć.
+//  4. Wpisanie policzonych ilości → różnice → zatwierdzenie → pliki EPP PW (nadwyżki) i RW (braki) z datą spisu.
+// Zapis: ZAPOTRZEBOWANIA, typ „inwentaryzacja”, statusy: w toku → zatwierdzone (stare: policzone, ponownie – od Grażynki).
+// Kolumny: data_spisu („RRRR-MM-DD GG:MM”), stany_z (import stanów), ruchy (JSON [{ id, rodzaj, data, opis, poz: { symbol: ±ilość }, uw }]),
+// pozycje (JSON [{ s, n, imp: stan z importu, sys: stan księgowy na dzień spisu, p: policzono }]).
 
-const stan = { otwarta: '', wszystkie: false };
-const ETYKIETY = { policzone: 'Do zatwierdzenia', zatwierdzone: 'Zatwierdzone', ponownie: 'Do ponownego liczenia' };
+const stan = { otwarta: '', ed: null, nowa: false, szukaj: '', filtr: 'wszystkie', daty: false, dodaj: '' };
+const ETYKIETY = { 'w toku': 'W toku', policzone: 'Do zatwierdzenia', zatwierdzone: 'Zatwierdzone', ponownie: 'Do ponownego liczenia', anulowane: 'Anulowane' };
+const KOPIA = 'or-stoisko-inw-darius';
 
-function wyliczenia(z) {
-  const poz = pozycjeZ(z).map(x => {
-    const w = dane.cennik.find(c => c.symbol === x.s) || {};
-    const rozn = n0(x.p) - n0(x.sys);
-    return { ...x, w, rozn, cena: n0(w.cena), wartosc: rozn * n0(w.cena) };
-  }).sort((a, b) => String(a.n).localeCompare(String(b.n), 'pl'));
-  const rozne = poz.filter(x => x.rozn !== 0);
-  return { poz, rozne, nadwyzki: rozne.filter(x => x.rozn > 0), braki: rozne.filter(x => x.rozn < 0),
+/** Czas w ms z „RRRR-MM-DD GG:MM” (czas lokalny) albo ISO ze strefą (np. epp_eksport zamówień). */
+function czasMs(s) {
+  const t = String(s || '').trim();
+  if (!t) return NaN;
+  if (/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(t)) return Date.parse(t);
+  const m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d))?/.exec(t);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)).getTime() : NaN;
+}
+const naPole = s => { const m = /^(\d{4}-\d\d-\d\d)(?:[ T](\d\d:\d\d))?/.exec(String(s || '')); return m ? `${m[1]}T${m[2] || '00:00'}` : ''; };
+const zPola = v => String(v || '').replace('T', ' ').slice(0, 16);
+const dzienTxt = s => { const m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d:\d\d))?/.exec(String(s || '')); return m ? `${m[3]}.${m[2]}.${m[1]}${m[4] ? ' ' + m[4] : ''}` : ''; };
+const zGr = z => String(z.magazyn || '').toUpperCase().startsWith(MAG);
+const wariantZ = s => dane.cennik.find(c => c.symbol === s);
+const usluga = w => /us[lł]ug/i.test(String(w?.rodzaj || ''));
+const kolejnoscKat = w => { const i = KAT.findIndex(([k]) => k === katPozycji(w || {})); return i < 0 ? KAT.length : i; };
+const sortuj = (a, b) => kolejnoscKat(a.w) - kolejnoscKat(b.w) || String(a.n).localeCompare(String(b.n), 'pl');
+
+/**
+ * Ruchy magazynu GR po imporcie stanów z Subiekta (stanyZ) do chwili spisu (dataSpisu).
+ * Sprzedaż: zamówienia z magazynu GR z datą ≤ dzień spisu (w dniu spisu – wpisane przed godziną spisu, późniejsze są
+ * na liście, ale odznaczone), pomijane te wysłane do Subiekta (EPP) przed importem stanów. MM: zatwierdzone, do/z GR.
+ */
+function ruchyPoImporcie(stanyZ, dataSpisu, poprzednie = []) {
+  const odMs = czasMs(stanyZ), doMs = czasMs(dataSpisu), dzien = String(dataSpisu).slice(0, 10);
+  const juzWSubiekcie = eksport => { const t = czasMs(eksport); return isFinite(t) && isFinite(odMs) && t <= odMs; };
+  const zaznaczenie = new Map(poprzednie.map(r => [r.id, r.uw !== false]));
+  const wynik = [];
+  dane.zamowienia.forEach(z => {
+    if (!zGr(z) || /anul|usuni/i.test(String(z.status || ''))) return;
+    const d = String(z.data || '').slice(0, 10);
+    if (!d || d > dzien || juzWSubiekcie(z.epp_eksport)) return;
+    const poz = {};
+    dane.pozycje.filter(p => p.zamowienie_id === z.id && p.symbol && !String(p.status || '').startsWith('usuni')).forEach(p => {
+      const s = String(p.symbol);
+      if (usluga(wariantZ(s)) || /^TRAN$/i.test(s)) return;
+      poz[s] = (poz[s] || 0) - num(p.ilosc);
+    });
+    if (!Object.keys(poz).length) return;
+    const poSpisie = d === dzien && czasMs(z.utworzono) > doMs;
+    const szt = -Object.values(poz).reduce((a, q) => a + q, 0);
+    wynik.push({ id: z.id, rodzaj: 'sprzedaz', data: d, opis: `sprzedaż ${liczbaNaTekst(szt)} szt.${z.typ === 'wysylka' ? ' (wysyłka)' : ''}${poSpisie ? ` · wpisane ${String(z.utworzono).slice(11, 16)}, po spisie` : ''}`,
+      poz, uw: zaznaczenie.has(z.id) ? zaznaczenie.get(z.id) : !poSpisie });
+  });
+  dane.zapotrzebowania.filter(m => m.status === 'zatwierdzone' && ((m.magazyn || 'GR') === MAG || m.mag_z === MAG)).forEach(m => {
+    const doGr = (m.magazyn || 'GR') === MAG;
+    const kiedy = doGr ? (m.sprawdzono || m.przygotowano || m.zatwierdzono) : (m.przygotowano || m.zatwierdzono);
+    if (czasMs(kiedy) > doMs || juzWSubiekcie(m.epp_eksport || m.zatwierdzono)) return;
+    const poz = {};
+    pozycjeZ(m).forEach(x => {
+      if (!x.symbol) return;
+      const ile = x.otrzymano !== '' && x.otrzymano != null ? n0(x.otrzymano) : n0(x.wydano);
+      if (ile) poz[x.symbol] = (poz[x.symbol] || 0) + (doGr ? ile : -ile);
+    });
+    if (!Object.keys(poz).length) return;
+    const szt = Object.values(poz).reduce((a, q) => a + Math.abs(q), 0);
+    const id = m.numer || m.id;
+    wynik.push({ id, rodzaj: 'mm', data: String(kiedy).slice(0, 10), opis: `przesunięcie ${m.mag_z || 'INC'} → ${m.magazyn || 'GR'} · ${liczbaNaTekst(szt)} szt.`,
+      poz, uw: zaznaczenie.has(id) ? zaznaczenie.get(id) : true });
+  });
+  return wynik.sort((a, b) => a.data.localeCompare(b.data) || a.id.localeCompare(b.id));
+}
+
+/** Rekord z arkusza → stan edycji (stare inwentaryzacje od Grażynki: stan z importu = sys, bez ruchów). */
+function spisZ(z) {
+  let ruchy = [];
+  try { ruchy = JSON.parse(z.ruchy || '[]'); } catch { /* brak */ }
+  return { id: z.id, numer: z.numer, status: z.status || 'w toku', osoba: z.osoba || '', uwagi: z.uwagi || '', data: z.data || '',
+    dataSpisu: z.data_spisu || z.sprawdzono || String(z.data || '').slice(0, 16), stanyZ: z.stany_z || '', zatwierdzono: z.zatwierdzono || '',
+    ruchy: Array.isArray(ruchy) ? ruchy : [],
+    poz: pozycjeZ(z).map(x => ({ s: x.s, n: x.n, imp: n0(x.imp ?? x.sys), p: x.p === '' || x.p == null ? null : n0(x.p) })) };
+}
+
+function wyliczenia(sp) {
+  const ruch = {};
+  sp.ruchy.filter(r => r.uw !== false).forEach(r => Object.entries(r.poz || {}).forEach(([s, q]) => { ruch[s] = (ruch[s] || 0) + n0(q); }));
+  const poz = sp.poz.map(x => {
+    const w = wariantZ(x.s) || {};
+    const r = ruch[x.s] || 0;
+    const sys = n0(x.imp) + r;
+    const rozn = x.p === null ? null : x.p - sys;
+    return { ...x, w, ruch: r, sys, rozn, cena: n0(w.cena), wartosc: (rozn || 0) * n0(w.cena) };
+  }).sort(sortuj);
+  const rozne = poz.filter(x => x.rozn);
+  return { poz, rozne, nadwyzki: rozne.filter(x => x.rozn > 0), braki: rozne.filter(x => x.rozn < 0), niepoliczone: poz.filter(x => x.p === null),
     suma: rozne.reduce((a, x) => a + x.rozn, 0), wartosc: rozne.reduce((a, x) => a + x.wartosc, 0) };
 }
 
-function htmlSzczegolow(z) {
-  const r = wyliczenia(z);
-  const pokaz = stan.wszystkie ? r.poz : r.rozne;
-  return `<div class="inw-szczegoly">
-    <p class="mm-info">${r.poz.length} pozycji · ${r.rozne.length} różnic (nadwyżki: ${r.nadwyzki.length}, braki: ${r.braki.length}) · wartość różnic: <b>${esc(kwotaTxt(r.wartosc))}</b> (ceny detaliczne)</p>
-    <label class="przelacznik"><input type="checkbox" data-pole="wszystkie" ${stan.wszystkie ? 'checked' : ''}> Pokaż wszystkie pozycje</label>
-    <div class="inw-tabela-wrap"><table class="pz-tabela inw-tabela"><thead><tr><th>Produkt</th><th>System</th><th>Policzone</th><th>Różnica</th><th>Wartość</th></tr></thead><tbody>
-      ${pokaz.map(x => `<tr class="${x.rozn < 0 ? 'inw-minus' : x.rozn > 0 ? 'inw-plus' : ''}"><td>${esc(x.n)} <small>${esc(x.s)}</small></td><td>${esc(liczbaNaTekst(n0(x.sys)))}</td>
-        <td>${esc(liczbaNaTekst(n0(x.p)))}</td><td>${x.rozn > 0 ? '+' : ''}${esc(liczbaNaTekst(x.rozn))}</td><td>${x.rozn ? esc(kwotaTxt(x.wartosc)) : ''}</td></tr>`).join('')
-        || '<tr><td colspan="5">Brak różnic – wszystko się zgadza ✓</td></tr>'}
-      <tr class="inw-suma"><td colspan="3"><b>Razem różnice</b></td><td><b>${r.suma > 0 ? '+' : ''}${esc(liczbaNaTekst(r.suma))}</b></td><td><b>${esc(kwotaTxt(r.wartosc))}</b></td></tr>
-    </tbody></table></div>
-    ${z.uwagi ? `<p>Uwagi Grażynki: ${esc(z.uwagi)}</p>` : ''}
-    <div class="przyciski mm-zapis">
-      ${z.status === 'policzone' ? '<button type="button" data-akcja="zatwierdz-inw">✓ Zatwierdź</button>' : ''}
-      <button type="button" class="drugorzedny" data-akcja="pdf">⬇︎ PDF – arkusz inwentaryzacji</button>
-      ${r.nadwyzki.length ? `<button type="button" class="drugorzedny" data-akcja="epp-pw">⬇︎ EPP: PW – nadwyżki (${r.nadwyzki.length})</button>` : ''}
-      ${r.braki.length ? `<button type="button" class="drugorzedny" data-akcja="epp-rw">⬇︎ EPP: RW – braki (${r.braki.length})</button>` : ''}
-      ${z.status === 'policzone' ? '<button type="button" class="drugorzedny" data-akcja="ponownie-inw">↩︎ Poproś o ponowne liczenie</button>' : ''}
-    </div>
-    <p class="podpowiedz">Pliki EPP wczytaj w Subiekcie INCO (magazyn GR): Operacje → Odbierz z… → Plik EDI++ – najpierw PW, potem RW. PDF: w oknie drukowania wybierz „Zapisz jako PDF”.</p>
-  </div>`;
+/** Wiersz do zapisu w ZAPOTRZEBOWANIA. */
+function doZapisu(sp, zmiany = {}) {
+  const r = wyliczenia(sp);
+  return { id: sp.id, typ: 'inwentaryzacja', numer: sp.numer, data: sp.data, osoba: sp.osoba, magazyn: MAG, status: sp.status, uwagi: sp.uwagi,
+    data_spisu: sp.dataSpisu, stany_z: sp.stanyZ, ruchy: JSON.stringify(sp.ruchy), zatwierdzono: sp.zatwierdzono,
+    pozycje: JSON.stringify(r.poz.map(x => ({ s: x.s, n: x.n, imp: x.imp, sys: x.sys, p: x.p === null ? '' : x.p }))), ...zmiany };
 }
 
-function renderPelny() {
+const kopia = () => { try { if (stan.ed && stan.ed.status !== 'zatwierdzone') localStorage.setItem(KOPIA, JSON.stringify(stan.ed)); } catch { /* bez znaczenia */ } };
+let zegarZapisu = 0;
+function zapiszPozniej() {
+  kopia();
+  clearTimeout(zegarZapisu);
+  zegarZapisu = setTimeout(() => { if (stan.ed && stan.ed.status !== 'zatwierdzone') zapisz(doZapisu(stan.ed), false).catch(() => {}); }, 2500);
+}
+
+async function zapisz(w, przeladuj = true) {
+  await sync.zapisz([{ karta: 'ZAPOTRZEBOWANIA', wiersze: [w] }]);
+  if (przeladuj) { const { wczytaj } = await import('./dane.js'); await wczytaj(); }
+}
+
+/** Dodaje wiersze dla produktów z ruchów, których nie ma na liście (np. nowy towar przyjęty MM). */
+function uzupelnijPozycje(sp) {
+  const jest = new Set(sp.poz.map(x => x.s));
+  sp.ruchy.forEach(r => Object.keys(r.poz || {}).forEach(s => {
+    if (jest.has(s)) return;
+    const w = wariantZ(s);
+    sp.poz.push({ s, n: w?.nazwa || s, imp: n0(w?.stanGr), p: null });
+    jest.add(s);
+  }));
+}
+
+function nowaInwentaryzacja(f) {
+  const dataSpisu = zPola(f.data_spisu.value), stanyZ = zPola(f.stany_z.value);
+  if (!dataSpisu || !stanyZ) throw new Error('Podaj datę spisu i datę importu stanów z Subiekta.');
+  if (czasMs(stanyZ) > czasMs(dataSpisu)) throw new Error('Import stanów jest późniejszy niż spis – stany z Subiekta zawierają już ruchy po liczeniu. Zrób spis po imporcie albo popraw daty.');
+  const sp = { id: 'inw-' + dataLok().replace(/-/g, '') + '-' + uuid().slice(0, 6), numer: nowyNumer(), status: 'w toku', osoba: f.osoba.value.trim() || 'Grażynka',
+    uwagi: '', data: teraz(), dataSpisu, stanyZ, zatwierdzono: '', ruchy: ruchyPoImporcie(stanyZ, dataSpisu),
+    poz: dane.cennik.filter(w => n0(w.stanGr) > 0).map(w => ({ s: w.symbol, n: w.nazwa, imp: n0(w.stanGr), p: null })) };
+  uzupelnijPozycje(sp);
+  return sp;
+}
+
+// ───────── widoki ─────────
+
+function htmlNowej() {
+  const t = new Date(); const p = n => String(n).padStart(2, '0');
+  return `<form class="panel inw-nowa" data-form="nowa">
+    <h2>Nowa inwentaryzacja – magazyn GR</h2>
+    <p class="podpowiedz">Najlepiej: wczytaj do Subiekta wszystkie pliki PA i MM, zrób import stanów do arkusza Magazyn, wydrukuj arkusz do liczenia i dopiero wtedy licz.
+      Sprzedaż i przesunięcia, których nie było w Subiekcie przy imporcie, aplikacja doliczy sama.</p>
+    <div class="pola">
+      <label class="pole"><span class="etykieta">Spis – stan na dzień i godzinę</span><input type="datetime-local" name="data_spisu" value="${esc(`${dataLok(t)}T${p(t.getHours())}:00`)}" required></label>
+      <label class="pole"><span class="etykieta">Stany z Subiekta – import z dnia</span><input type="datetime-local" name="stany_z" value="${esc(naPole(dane.stanyZDnia))}" required></label>
+      <label class="pole"><span class="etykieta">Liczy</span><input name="osoba" value="Grażynka" autocomplete="off"></label>
+    </div>
+    <p class="podpowiedz">Datę importu sprawdzisz w arkuszu Magazyn (karta APP_LOG – ostatni „Import Subiekt”). Podpowiedź z aplikacji to ostatnia zmiana arkusza Magazyn – może być późniejsza niż import.</p>
+    <div class="przyciski"><button type="button" data-akcja="utworz">Utwórz i otwórz</button><button type="button" class="drugorzedny" data-akcja="anuluj-nowa">Anuluj</button></div>
+  </form>`;
+}
+
+function htmlListyInw() {
   const lista = dane.inwentaryzacje;
-  $('#widok').innerHTML = `<section class="ekran ustawienia przesuniecia inw-darius">
+  return `<section class="ekran ustawienia przesuniecia inw-darius">
     <h1>Inwentaryzacja</h1>
-    <p class="podpowiedz">Grażynka liczy w zakładce „Liczenie” i wysyła tutaj. Zatwierdzasz, pobierasz arkusz PDF i pliki EPP (PW – nadwyżki, RW – braki).</p>
-    ${lista.length ? `<ul class="pz-zgloszenia pelne">${lista.map(z => `<li class="panel${z.status === 'policzone' ? ' wyroznij' : ''}" data-id="${esc(z.id)}">
-      <div class="wy-gora"><b>${esc(z.numer || '')} · magazyn ${esc(z.magazyn || MAG)} · ${esc(z.osoba || '')}</b><span class="pz-status s-${esc(z.status === 'zatwierdzone' ? 'zatwierdzone' : 'sprawdzone')}">${esc(ETYKIETY[z.status] || z.status)}</span></div>
-      <p class="mm-info">liczenie od ${esc(String(z.data || '').slice(0, 16))}${z.sprawdzono ? ` · wysłane ${esc(z.sprawdzono)}` : ''}${z.zatwierdzono ? ` · zatwierdzone ${esc(z.zatwierdzono)}` : ''}</p>
-      ${stan.otwarta === z.id ? htmlSzczegolow(z) : '<div class="przyciski"><button type="button" data-akcja="otworz-inw">Pokaż</button></div>'}
-    </li>`).join('')}</ul>` : '<p class="pusto">Nie ma jeszcze żadnej inwentaryzacji.</p>'}
+    <p class="podpowiedz">Grażynka liczy na kartce (arkusz do druku), a Ty wpisujesz ilości tutaj. Stan księgowy liczy się na dzień spisu – z importu stanów z Subiekta i ruchów z aplikacji po imporcie. Po zatwierdzeniu: arkusz PDF i pliki EPP (PW – nadwyżki, RW – braki) z datą spisu.</p>
+    ${stan.nowa ? htmlNowej() : '<div class="przyciski"><button type="button" data-akcja="nowa">+ Nowa inwentaryzacja</button></div>'}
+    ${lista.length ? `<ul class="pz-zgloszenia pelne">${lista.map(z => { const sp = spisZ(z); return `<li class="panel${['w toku', 'policzone'].includes(sp.status) ? ' wyroznij' : ''}" data-id="${esc(z.id)}">
+      <div class="wy-gora"><b>${esc(z.numer || '')} · magazyn ${esc(z.magazyn || MAG)} · ${esc(sp.osoba)}</b><span class="pz-status s-${esc(sp.status === 'zatwierdzone' ? 'zatwierdzone' : 'sprawdzone')}">${esc(ETYKIETY[sp.status] || sp.status)}</span></div>
+      <p class="mm-info">spis na ${esc(dzienTxt(sp.dataSpisu))}${sp.stanyZ ? ` · stany z Subiekta z ${esc(dzienTxt(sp.stanyZ))}` : ''}${sp.zatwierdzono ? ` · zatwierdzone ${esc(dzienTxt(sp.zatwierdzono))}` : ''}</p>
+      <div class="przyciski"><button type="button" data-akcja="otworz-inw">Otwórz</button></div></li>`; }).join('')}</ul>` : '<p class="pusto">Nie ma jeszcze żadnej inwentaryzacji.</p>'}
     <div class="przyciski"><a class="przycisk drugorzedny" href="#sklep">← Sklep</a></div>
   </section>`;
 }
+
+function htmlRuchow(sp, zamknieta) {
+  const uw = sp.ruchy.filter(r => r.uw !== false);
+  return `<details class="panel inw-ruchy"${stan.ruchyOtwarte ? ' open' : ''}>
+    <summary><b>Ruchy po imporcie stanów: ${uw.length} z ${sp.ruchy.length} uwzględnionych</b> <small>(sprzedaż ${uw.filter(r => r.rodzaj === 'sprzedaz').length}, MM ${uw.filter(r => r.rodzaj === 'mm').length})</small></summary>
+    <p class="podpowiedz">Odznacz ruch, który był już w Subiekcie w chwili importu stanów albo wydarzył się po liczeniu.</p>
+    ${sp.ruchy.length ? `<ul class="inw-lista-ruchow">${sp.ruchy.map(r => `<li data-r="${esc(r.id)}"><label>
+      <input type="checkbox" data-pole="ruch" ${r.uw !== false ? 'checked' : ''} ${zamknieta ? 'disabled' : ''}>
+      <span><b>${esc(r.id)}</b> · ${esc(dzienTxt(r.data))} · ${esc(r.opis)}<small>${Object.entries(r.poz).map(([s, q]) => `${esc(wariantZ(s)?.nazwa || s)} ${q > 0 ? '+' : '−'}${esc(liczbaNaTekst(Math.abs(q)))}`).join(' · ')}</small></span></label></li>`).join('')}</ul>`
+      : '<p class="pusto">Brak ruchów – stan księgowy = stan z importu.</p>'}
+    ${zamknieta ? '' : '<div class="przyciski"><button type="button" class="drugorzedny" data-akcja="odswiez-ruchy">↻ Odśwież ruchy (np. po dopisaniu zamówień)</button></div>'}
+  </details>`;
+}
+
+function htmlPodsumowania(r) {
+  return `<div class="inw-podsum" id="inw-podsum">
+    <div><b>${r.poz.length - r.niepoliczone.length}/${r.poz.length}</b>policzone</div>
+    <div><b>${r.braki.length}</b>braki (${esc(liczbaNaTekst(r.braki.reduce((a, x) => a + x.rozn, 0)))} szt.)</div>
+    <div><b>${r.nadwyzki.length}</b>nadwyżki (+${esc(liczbaNaTekst(r.nadwyzki.reduce((a, x) => a + x.rozn, 0)))} szt.)</div>
+  </div>
+  <p class="mm-info" id="inw-wartosc">Wartość różnic: <b>${esc(kwotaTxt(r.wartosc))}</b> (ceny detaliczne brutto)</p>`;
+}
+
+const roznTxt = x => (x.rozn === null ? '' : x.rozn === 0 ? '✓' : (x.rozn > 0 ? '+' : '−') + liczbaNaTekst(Math.abs(x.rozn)));
+const klasaWiersza = x => (x.rozn === null ? '' : x.rozn < 0 ? 'inw-minus' : x.rozn > 0 ? 'inw-plus' : 'inw-ok');
+
+function htmlTabeli(r, zamknieta) {
+  const slowa = normalizuj(stan.szukaj).split(/\s+/).filter(Boolean);
+  const pokaz = r.poz.filter(x => (!slowa.length || slowa.every(s => normalizuj(x.n + ' ' + x.s).includes(s)))
+    && (stan.filtr === 'wszystkie' || (stan.filtr === 'niepoliczone' ? x.p === null : stan.filtr === 'roznice' ? x.rozn : x.ruch)));
+  let kat = '';
+  return `<div class="inw-filtry">
+      <label class="pole"><span class="etykieta">Szukaj</span><input type="search" data-pole="szukaj" value="${esc(stan.szukaj)}" placeholder="nazwa lub symbol" autocomplete="off"></label>
+      <label class="pole"><span class="etykieta">Pokaż</span><select data-pole="filtr">${[['wszystkie', 'wszystkie'], ['niepoliczone', 'niepoliczone'], ['roznice', 'tylko różnice'], ['ruchy', 'z ruchami po imporcie']]
+        .map(([k, e]) => `<option value="${k}" ${stan.filtr === k ? 'selected' : ''}>${e}</option>`).join('')}</select></label>
+    </div>
+    <div class="inw-tabela-wrap"><table class="pz-tabela inw-tabela inw-spis"><thead><tr><th>Produkt</th><th title="Stan z importu z Subiekta">Import</th><th title="Ruchy z aplikacji po imporcie">Ruchy</th><th title="Stan księgowy na dzień spisu">Stan</th><th>Policzono</th><th>Różnica</th></tr></thead><tbody>
+    ${pokaz.map(x => { const k = KAT.find(([kk]) => kk === katPozycji(x.w))?.[1] || 'Inne';
+      const naglowek = k !== kat ? `<tr class="inw-kat"><td colspan="6">${esc(kat = k)}</td></tr>` : '';
+      return `${naglowek}<tr data-s="${esc(x.s)}" class="${klasaWiersza(x)}"><td>${esc(x.n)} <small>${esc(x.s)}</small></td><td>${esc(liczbaNaTekst(x.imp))}</td>
+        <td>${x.ruch ? (x.ruch > 0 ? '+' : '−') + esc(liczbaNaTekst(Math.abs(x.ruch))) : ''}</td><td><b>${esc(liczbaNaTekst(x.sys))}</b></td>
+        <td>${zamknieta ? esc(liczbaNaTekst(x.p)) : `<input class="inw-pole-tab" data-pole="p" inputmode="numeric" value="${x.p === null ? '' : esc(liczbaNaTekst(x.p))}" placeholder="—" autocomplete="off" aria-label="Policzono: ${esc(x.n)}">`}</td>
+        <td class="inw-rozn">${esc(roznTxt(x))}</td></tr>`; }).join('') || '<tr><td colspan="6">Nic nie pasuje do filtra.</td></tr>'}
+    </tbody></table></div>`;
+}
+
+function htmlDodawania() {
+  const slowa = normalizuj(stan.dodaj).split(/\s+/).filter(Boolean);
+  const jest = new Set(stan.ed.poz.map(x => x.s));
+  const wyniki = slowa.length ? dane.cennik.filter(w => !jest.has(w.symbol) && !usluga(w) && /INCO/.test(w.podmioty || 'INCO')
+    && slowa.every(s => normalizuj(w.nazwa + ' ' + w.symbol).includes(s))).slice(0, 8) : [];
+  return `<div class="inw-extra"><label class="pole szeroka"><span class="etykieta">Jest na półce, a nie ma na liście? Dodaj produkt</span>
+    <input type="search" data-pole="dodaj" value="${esc(stan.dodaj)}" placeholder="🔍 nazwa lub symbol" autocomplete="off"></label>
+    ${wyniki.map(w => `<button type="button" class="drugorzedny" data-akcja="dodaj-poz" data-v="${esc(w.symbol)}">+ ${esc(w.nazwa)} <small>${esc(w.symbol)}</small></button>`).join('')}</div>`;
+}
+
+function htmlEdycji() {
+  const sp = stan.ed;
+  const zamknieta = sp.status === 'zatwierdzone';
+  const r = wyliczenia(sp);
+  return `<section class="ekran ustawienia przesuniecia inw-darius" data-id="${esc(sp.id)}">
+    <h1>${esc(sp.numer)} · magazyn GR</h1>
+    <p class="mm-info"><span class="pz-status s-${zamknieta ? 'zatwierdzone' : 'sprawdzone'}">${esc(ETYKIETY[sp.status] || sp.status)}</span>
+      Spis na <b>${esc(dzienTxt(sp.dataSpisu))}</b> · stany z Subiekta z <b>${esc(dzienTxt(sp.stanyZ) || '—')}</b> · liczy: ${esc(sp.osoba)}${sp.zatwierdzono ? ` · zatwierdzone ${esc(dzienTxt(sp.zatwierdzono))}` : ''}</p>
+    ${!zamknieta && stan.daty ? `<form class="panel" data-form="daty"><div class="pola">
+        <label class="pole"><span class="etykieta">Spis – stan na dzień i godzinę</span><input type="datetime-local" name="data_spisu" value="${esc(naPole(sp.dataSpisu))}"></label>
+        <label class="pole"><span class="etykieta">Stany z Subiekta – import z dnia</span><input type="datetime-local" name="stany_z" value="${esc(naPole(sp.stanyZ))}"></label>
+        <label class="pole"><span class="etykieta">Liczy</span><input name="osoba" value="${esc(sp.osoba)}" autocomplete="off"></label></div>
+        <div class="przyciski"><button type="button" data-akcja="zapisz-daty">Zapisz daty i przelicz ruchy</button><button type="button" class="drugorzedny" data-akcja="daty">Anuluj</button></div></form>` : ''}
+    <div class="przyciski">
+      <button type="button" class="drugorzedny" data-akcja="arkusz-pusty">🖨 Arkusz do liczenia (bez stanów)</button>
+      ${zamknieta ? '' : '<button type="button" class="drugorzedny" data-akcja="daty">Zmień daty</button>'}
+    </div>
+    ${htmlRuchow(sp, zamknieta)}
+    ${htmlPodsumowania(r)}
+    ${htmlTabeli(r, zamknieta)}
+    ${zamknieta ? '' : htmlDodawania()}
+    <label class="pole szeroka"><span class="etykieta">Uwagi</span><textarea data-pole="uwagi" rows="2" ${zamknieta ? 'disabled' : ''}>${esc(sp.uwagi)}</textarea></label>
+    <div class="przyciski mm-zapis">
+      ${zamknieta ? `<button type="button" data-akcja="pdf">⬇︎ PDF – arkusz inwentaryzacji</button>
+        ${r.nadwyzki.length ? `<button type="button" class="drugorzedny" data-akcja="epp-pw">⬇︎ EPP: PW – nadwyżki (${r.nadwyzki.length})</button>` : ''}
+        ${r.braki.length ? `<button type="button" class="drugorzedny" data-akcja="epp-rw">⬇︎ EPP: RW – braki (${r.braki.length})</button>` : ''}
+        <button type="button" class="drugorzedny" data-akcja="odblokuj">↩︎ Cofnij zatwierdzenie</button>`
+      : `<button type="button" data-akcja="zatwierdz-inw">✓ Zatwierdź</button>
+        <button type="button" class="drugorzedny" data-akcja="zapisz-inw">💾 Zapisz</button>
+        ${r.niepoliczone.length ? `<button type="button" class="drugorzedny" data-akcja="puste-zgodne">Puste = zgodne ze stanem (${r.niepoliczone.length})</button>` : ''}
+        <button type="button" class="drugorzedny" data-akcja="pdf">Podgląd arkusza (PDF)</button>
+        <button type="button" class="drugorzedny" data-akcja="anuluj-inw">Anuluj inwentaryzację</button>`}
+      <button type="button" class="drugorzedny" data-akcja="lista">← Lista</button>
+    </div>
+    ${zamknieta ? '<p class="podpowiedz">Pliki EPP wczytaj w Subiekcie INCO (magazyn GR): najpierw pliki PA ze sprzedażą do dnia spisu, potem PW, na końcu RW. Data dokumentów = data spisu.</p>' : ''}
+  </section>`;
+}
+
+function renderPelny() {
+  if (stan.ed && !dane.inwentaryzacje.some(z => z.id === stan.ed.id)) stan.ed = null;
+  $('#widok').innerHTML = stan.ed ? htmlEdycji() : htmlListyInw();
+}
+
+/** Po wpisaniu liczby: odświeża tylko wiersz i podsumowanie (bez przerysowania – kursor zostaje w polu). */
+function odswiezWierszPelny(s) {
+  const r = wyliczenia(stan.ed);
+  const x = r.poz.find(y => y.s === s);
+  const tr = document.querySelector(`.inw-spis tr[data-s="${CSS.escape(s)}"]`);
+  if (x && tr) { tr.className = klasaWiersza(x); tr.querySelector('.inw-rozn').textContent = roznTxt(x); }
+  const box = $('#inw-podsum');
+  if (box) box.outerHTML = htmlPodsumowania(r).replace(/<p class="mm-info" id="inw-wartosc">[\s\S]*$/, '');
+  const w = $('#inw-wartosc');
+  if (w) w.innerHTML = `Wartość różnic: <b>${esc(kwotaTxt(r.wartosc))}</b> (ceny detaliczne brutto)`;
+}
+
+// ───────── pliki ─────────
 
 function pobierzPlik(nazwa, bajty) {
   const url = URL.createObjectURL(new Blob([bajty], { type: 'application/octet-stream' }));
@@ -299,78 +532,219 @@ function pobierzPlik(nazwa, bajty) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-function plikEpp(z, typ) {
-  const r = wyliczenia(z);
+function plikEpp(sp, typ) {
+  const r = wyliczenia(sp);
   const lista = typ === 'PW' ? r.nadwyzki : r.braki;
-  const data = String(z.data || dataLok()).slice(0, 10);
+  const data = String(sp.dataSpisu || dataLok()).slice(0, 10);
   const pozycje = lista.map(x => ({ symbol: x.s, nazwa: x.w.nazwa || x.n, typ: x.w.rodzaj || 'towar', jm: x.w.jm || 'szt.', ilosc: Math.abs(x.rozn), vat: 23, cenaCennik: x.cena, grupa: x.w.grupa || '' }));
-  const nr = Number(String(z.numer || '').split('-').pop()) || 1;
-  const tresc = trescEppMM({ ...FIRMA_INCO, magazyn: 'GR', magazynNazwa: 'Grazanka', magazynOpis: 'Grazanka' }, [{ typ, numer: nr, pelnyNumer: `${typ} ${z.numer}`, data,
-    wystawca: ustawienia().kto || 'Stoisko', podtytul: 'Inwentaryzacja', uwagi: `Inwentaryzacja ${z.numer} (magazyn GR) - ${typ === 'PW' ? 'nadwyzki' : 'braki'}`, pozycje }]);
-  pobierzPlik(`${typ}_GR_${z.numer}.epp`, naCp1250(tresc));
+  const nr = Number(String(sp.numer || '').split('-').pop()) || 1;
+  const tresc = trescEppMM({ ...FIRMA_INCO, magazyn: 'GR', magazynNazwa: 'Grazanka', magazynOpis: 'Grazanka' }, [{ typ, numer: nr, pelnyNumer: `${typ} ${sp.numer}`, data,
+    wystawca: ustawienia().kto || 'Stoisko', podtytul: 'Inwentaryzacja',
+    uwagi: `Inwentaryzacja ${sp.numer} (magazyn GR, spis ${dzienTxt(data)}) - ${typ === 'PW' ? 'nadwyzki' : 'braki'}`, pozycje }]);
+  pobierzPlik(`${typ}_GR_${sp.numer}.epp`, naCp1250(tresc));
 }
 
-function arkuszPdf(z) {
-  const r = wyliczenia(z);
-  const html = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><title>Arkusz inwentaryzacji ${esc(z.numer)}</title>
-  <style>body{font:12px/1.35 Arial,sans-serif;margin:24px;color:#111}h1{font-size:18px;margin:0 0 4px}p{margin:2px 0}
-  table{width:100%;border-collapse:collapse;margin-top:12px}th,td{border:1px solid #999;padding:3px 5px;text-align:right}th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:left}
-  th{background:#eee}tr.r td{background:#f6f0e4;font-weight:bold}.podpisy{display:flex;gap:60px;margin-top:40px}.podpisy div{flex:1;border-top:1px solid #333;padding-top:4px;text-align:center}
-  .druk{margin:10px 0;padding:8px 14px;font-size:14px}@media print{.druk{display:none}}</style></head><body>
-  <button class="druk" onclick="print()">Drukuj / Zapisz jako PDF</button>
-  <h1>Arkusz inwentaryzacji ${esc(z.numer)} – magazyn GR (Grażynka)</h1>
-  <p>ONE RIVER – podmiot INCO · liczenie od: ${esc(String(z.data || '').slice(0, 16))} · zakończone: ${esc(z.sprawdzono || '')}${z.zatwierdzono ? ` · zatwierdzone: ${esc(z.zatwierdzono)}` : ''}</p>
-  <p>Osoba licząca: ${esc(z.osoba || '')} · pozycji: ${r.poz.length} · różnic: ${r.rozne.length} · wartość różnic (ceny detaliczne brutto): ${esc(kwotaTxt(r.wartosc))}</p>
-  ${z.uwagi ? `<p>Uwagi: ${esc(z.uwagi)}</p>` : ''}
-  <table><thead><tr><th>Lp.</th><th>Symbol</th><th>Nazwa</th><th>J.m.</th><th>Stan systemowy</th><th>Policzono</th><th>Różnica</th><th>Cena</th><th>Wartość różnicy</th></tr></thead><tbody>
-  ${r.poz.map((x, i) => `<tr class="${x.rozn ? 'r' : ''}"><td>${i + 1}</td><td>${esc(x.s)}</td><td>${esc(x.n)}</td><td>${esc(x.w.jm || 'szt.')}</td><td>${esc(liczbaNaTekst(n0(x.sys)))}</td>
-    <td>${esc(liczbaNaTekst(n0(x.p)))}</td><td>${x.rozn > 0 ? '+' : ''}${esc(liczbaNaTekst(x.rozn))}</td><td>${esc(kwotaTxt(x.cena))}</td><td>${x.rozn ? esc(kwotaTxt(x.wartosc)) : ''}</td></tr>`).join('')}
-  <tr><td colspan="6"><b>Razem</b></td><td><b>${r.suma > 0 ? '+' : ''}${esc(liczbaNaTekst(r.suma))}</b></td><td></td><td><b>${esc(kwotaTxt(r.wartosc))}</b></td></tr>
-  </tbody></table>
-  <div class="podpisy"><div>Osoba licząca</div><div>Zatwierdził</div></div>
-  <script>setTimeout(function(){print()},400)<\/script></body></html>`;
+function otworzHtml(html, nazwa) {
   const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
   const okno2 = window.open(url, '_blank');
-  if (!okno2) { const a = document.createElement('a'); a.href = url; a.download = `Arkusz_${z.numer}.html`; document.body.append(a); a.click(); a.remove(); }
+  if (!okno2) { const a = document.createElement('a'); a.href = url; a.download = nazwa; document.body.append(a); a.click(); a.remove(); }
   setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
 
-async function zapisz(w) {
-  await sync.zapisz([{ karta: 'ZAPOTRZEBOWANIA', wiersze: [w] }]);
-  const { wczytaj } = await import('./dane.js');
-  await wczytaj();
+const STYL_DRUKU = `body{font:12px/1.35 Arial,sans-serif;margin:24px;color:#111}h1{font-size:18px;margin:0 0 4px}h2{font-size:14px;margin:16px 0 4px}p{margin:2px 0}
+  table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #999;padding:3px 5px;text-align:right}th.l,td.l{text-align:left}
+  th{background:#eee}tr.r td{background:#f6f0e4;font-weight:bold}tr.k td{background:#e4ecf2;font-weight:bold;text-align:left}tr.o td{color:#888}
+  .podpisy{display:flex;gap:60px;margin-top:40px}.podpisy div{flex:1;border-top:1px solid #333;padding-top:4px;text-align:center}
+  .druk{margin:10px 0;padding:8px 14px;font-size:14px}@media print{.druk{display:none}}`;
+
+/** Arkusz spisu z natury do liczenia na kartce – bez stanów systemowych, w kolejności ekranu wpisywania. */
+function arkuszPusty(sp) {
+  const r = wyliczenia(sp);
+  let kat = '', lp = 0;
+  const html = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><title>Arkusz spisu ${esc(sp.numer)}</title><style>${STYL_DRUKU}
+    td.wpis{width:90px}td.uw{width:160px}td,th{padding:6px 5px}</style></head><body>
+  <button class="druk" onclick="print()">Drukuj</button>
+  <h1>Arkusz spisu z natury ${esc(sp.numer)} – magazyn GR (Grażynka)</h1>
+  <p>ONE RIVER – podmiot INCO · spis na dzień: ${esc(dzienTxt(sp.dataSpisu))} · liczy: ${esc(sp.osoba)}</p>
+  <p>Policz wszystko, co jest na półkach. Wpisz liczbę sztuk; jeśli czegoś nie ma – wpisz 0. Produkty spoza listy dopisz na końcu.</p>
+  <table><thead><tr><th>Lp.</th><th class="l">Nazwa</th><th class="l">Symbol</th><th>Policzono</th><th class="l">Uwagi</th></tr></thead><tbody>
+  ${r.poz.map(x => { const k = KAT.find(([kk]) => kk === katPozycji(x.w))?.[1] || 'Inne';
+    const nagl = k !== kat ? `<tr class="k"><td colspan="5">${esc(kat = k)}</td></tr>` : '';
+    return `${nagl}<tr><td>${++lp}</td><td class="l">${esc(x.n)}</td><td class="l">${esc(x.s)}</td><td class="wpis"></td><td class="uw"></td></tr>`; }).join('')}
+  ${Array.from({ length: 8 }, () => `<tr><td>${++lp}</td><td class="l"></td><td class="l"></td><td class="wpis"></td><td class="uw"></td></tr>`).join('')}
+  </tbody></table>
+  <p style="margin-top:14px">Spis zakończono: data ............ godzina ........</p>
+  <div class="podpisy"><div>Osoba licząca</div><div>Sprawdził</div></div>
+  <script>setTimeout(function(){print()},400)<\/script></body></html>`;
+  otworzHtml(html, `Arkusz_spisu_${sp.numer}.html`);
 }
+
+/** Protokół: stan z importu, ruchy, stan księgowy na dzień spisu, policzono, różnica, wartość + lista ruchów. */
+function arkuszPdf(sp) {
+  const r = wyliczenia(sp);
+  const html = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><title>Arkusz inwentaryzacji ${esc(sp.numer)}</title><style>${STYL_DRUKU}</style></head><body>
+  <button class="druk" onclick="print()">Drukuj / Zapisz jako PDF</button>
+  <h1>Arkusz inwentaryzacji ${esc(sp.numer)} – magazyn GR (Grażynka)${sp.status === 'zatwierdzone' ? '' : ' – PROJEKT'}</h1>
+  <p>ONE RIVER – podmiot INCO · spis na dzień: <b>${esc(dzienTxt(sp.dataSpisu))}</b> · stany z Subiekta z: ${esc(dzienTxt(sp.stanyZ) || '—')}${sp.zatwierdzono ? ` · zatwierdzone: ${esc(dzienTxt(sp.zatwierdzono))}` : ''}</p>
+  <p>Osoba licząca: ${esc(sp.osoba)} · pozycji: ${r.poz.length} · różnic: ${r.rozne.length} · wartość różnic (ceny detaliczne brutto): ${esc(kwotaTxt(r.wartosc))}</p>
+  ${sp.uwagi ? `<p>Uwagi: ${esc(sp.uwagi)}</p>` : ''}
+  <table><thead><tr><th>Lp.</th><th class="l">Symbol</th><th class="l">Nazwa</th><th>Stan z importu</th><th>Ruchy po imporcie</th><th>Stan księgowy</th><th>Policzono</th><th>Różnica</th><th>Cena</th><th>Wartość różnicy</th></tr></thead><tbody>
+  ${r.poz.map((x, i) => `<tr class="${x.rozn ? 'r' : ''}"><td>${i + 1}</td><td class="l">${esc(x.s)}</td><td class="l">${esc(x.n)}</td><td>${esc(liczbaNaTekst(x.imp))}</td>
+    <td>${x.ruch ? (x.ruch > 0 ? '+' : '') + esc(liczbaNaTekst(x.ruch)) : ''}</td><td>${esc(liczbaNaTekst(x.sys))}</td><td>${esc(liczbaNaTekst(x.p))}</td>
+    <td>${x.rozn ? (x.rozn > 0 ? '+' : '') + esc(liczbaNaTekst(x.rozn)) : x.rozn === 0 ? '0' : ''}</td><td>${esc(kwotaTxt(x.cena))}</td><td>${x.rozn ? esc(kwotaTxt(x.wartosc)) : ''}</td></tr>`).join('')}
+  <tr><td colspan="7" class="l"><b>Razem</b></td><td><b>${r.suma > 0 ? '+' : ''}${esc(liczbaNaTekst(r.suma))}</b></td><td></td><td><b>${esc(kwotaTxt(r.wartosc))}</b></td></tr>
+  </tbody></table>
+  <h2>Ruchy po imporcie stanów (do chwili spisu)</h2>
+  ${sp.ruchy.length ? `<table><thead><tr><th class="l">Dokument</th><th class="l">Data</th><th class="l">Opis</th><th class="l">Pozycje</th><th>Uwzględniony</th></tr></thead><tbody>
+    ${sp.ruchy.map(x => `<tr class="${x.uw === false ? 'o' : ''}"><td class="l">${esc(x.id)}</td><td class="l">${esc(dzienTxt(x.data))}</td><td class="l">${esc(x.opis)}</td>
+      <td class="l">${Object.entries(x.poz).map(([s, q]) => `${esc(s)} ${q > 0 ? '+' : ''}${esc(liczbaNaTekst(q))}`).join(', ')}</td><td>${x.uw === false ? 'nie' : 'tak'}</td></tr>`).join('')}</tbody></table>` : '<p>Brak.</p>'}
+  <div class="podpisy"><div>Osoba licząca</div><div>Zatwierdził</div></div>
+  <script>setTimeout(function(){print()},400)<\/script></body></html>`;
+  otworzHtml(html, `Arkusz_${sp.numer}.html`);
+}
+
+// ───────── zdarzenia ─────────
 
 async function klikPelny(e) {
   const b = e.target.closest('[data-akcja]');
   if (!b) return;
-  const z = dane.inwentaryzacje.find(x => x.id === b.closest('[data-id]')?.dataset.id);
-  if (!z) return;
   const a = b.dataset.akcja;
   try {
-    if (a === 'otworz-inw') { stan.otwarta = z.id; bezSkoku(renderPelny); }
-    else if (a === 'pdf') arkuszPdf(z);
-    else if (a === 'epp-pw') plikEpp(z, 'PW');
-    else if (a === 'epp-rw') plikEpp(z, 'RW');
-    else if (a === 'zatwierdz-inw') { await zapisz({ ...z, status: 'zatwierdzone', zatwierdzono: teraz() }); toast('Zatwierdzone. Pobierz pliki EPP i wczytaj w Subiekcie.', 'ok', 6000); bezSkoku(renderPelny); }
-    else if (a === 'ponownie-inw') {
-      const tak = await okno('Poprosić o ponowne liczenie?', `<p>Grażynka zobaczy prośbę w zakładce „Liczenie” z dotychczasowymi wynikami.</p>
-        <label class="pole szeroka"><span class="etykieta">Co sprawdzić? (nie trzeba)</span><input id="inw-prosba" maxlength="200" placeholder="np. policz jeszcze raz Rapé 24 g"></label>`,
-        [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Poproś', wartosc: true }]);
+    if (a === 'nowa') { stan.nowa = true; bezSkoku(renderPelny); return; }
+    if (a === 'anuluj-nowa') { stan.nowa = false; bezSkoku(renderPelny); return; }
+    if (a === 'utworz') {
+      const sp = nowaInwentaryzacja(b.closest('form'));
+      b.disabled = true;
+      await zapisz(doZapisu(sp));
+      stan.nowa = false; stan.ed = sp; stan.szukaj = ''; stan.filtr = 'wszystkie'; stan.ruchyOtwarte = true;
+      window.scrollTo(0, 0); renderPelny();
+      toast(`Utworzono ${sp.numer}. Wydrukuj arkusz do liczenia albo wpisz ilości z kartki.`, 'ok', 6000);
+      return;
+    }
+    if (a === 'otworz-inw') {
+      const z = dane.inwentaryzacje.find(x => x.id === b.closest('[data-id]')?.dataset.id);
+      if (!z) return;
+      stan.ed = spisZ(z);
+      try { const k = JSON.parse(localStorage.getItem(KOPIA) || 'null'); if (k && k.id === z.id && stan.ed.status !== 'zatwierdzone') stan.ed = { ...stan.ed, poz: k.poz, ruchy: k.ruchy, uwagi: k.uwagi }; } catch { /* brak kopii */ }
+      stan.szukaj = ''; stan.filtr = 'wszystkie'; stan.daty = false; stan.dodaj = ''; stan.ruchyOtwarte = false;
+      window.scrollTo(0, 0); renderPelny(); return;
+    }
+    const sp = stan.ed;
+    if (!sp) return;
+    if (a === 'lista') { stan.ed = null; window.scrollTo(0, 0); renderPelny(); return; }
+    if (a === 'arkusz-pusty') { arkuszPusty(sp); return; }
+    if (a === 'pdf') { arkuszPdf(sp); return; }
+    if (a === 'epp-pw') { plikEpp(sp, 'PW'); return; }
+    if (a === 'epp-rw') { plikEpp(sp, 'RW'); return; }
+    if (a === 'daty') { stan.daty = !stan.daty; bezSkoku(renderPelny); return; }
+    if (a === 'zapisz-daty') {
+      const f = b.closest('form');
+      const dataSpisu = zPola(f.data_spisu.value), stanyZ = zPola(f.stany_z.value);
+      if (!dataSpisu || !stanyZ) throw new Error('Podaj obie daty.');
+      if (czasMs(stanyZ) > czasMs(dataSpisu)) throw new Error('Import stanów jest późniejszy niż spis.');
+      Object.assign(sp, { dataSpisu, stanyZ, osoba: f.osoba.value.trim() || sp.osoba });
+      sp.ruchy = ruchyPoImporcie(stanyZ, dataSpisu, sp.ruchy);
+      uzupelnijPozycje(sp);
+      stan.daty = false; stan.ruchyOtwarte = true;
+      await zapisz(doZapisu(sp)); bezSkoku(renderPelny); toast('Daty zapisane, ruchy przeliczone.', 'ok'); return;
+    }
+    if (a === 'odswiez-ruchy') {
+      sp.ruchy = ruchyPoImporcie(sp.stanyZ, sp.dataSpisu, sp.ruchy);
+      uzupelnijPozycje(sp); stan.ruchyOtwarte = true;
+      zapiszPozniej(); bezSkoku(renderPelny); toast(`Ruchy: ${sp.ruchy.length}.`, 'ok'); return;
+    }
+    if (a === 'dodaj-poz') {
+      const w = wariantZ(b.dataset.v);
+      if (w && !sp.poz.some(x => x.s === w.symbol)) sp.poz.push({ s: w.symbol, n: w.nazwa, imp: n0(w.stanGr), p: null });
+      stan.dodaj = ''; stan.szukaj = w ? w.nazwa : stan.szukaj; stan.filtr = 'wszystkie';
+      zapiszPozniej(); bezSkoku(renderPelny);
+      document.querySelector(`.inw-spis tr[data-s="${CSS.escape(b.dataset.v)}"] input`)?.focus();
+      return;
+    }
+    if (a === 'zapisz-inw') { clearTimeout(zegarZapisu); await zapisz(doZapisu(sp)); toast('Zapisane.', 'ok'); return; }
+    if (a === 'puste-zgodne') {
+      const r = wyliczenia(sp);
+      const tak = await okno('Uzupełnić puste pozycje?', `<p>${r.niepoliczone.length} niepoliczonych pozycji dostanie ilość równą stanowi księgowemu (różnica 0).
+        Rób to tylko, gdy na kartce te pozycje się zgadzały.</p>`, [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Uzupełnij', wartosc: true }]);
       if (!tak) return;
-      await zapisz({ ...z, status: 'ponownie', odpowiedz: $('#inw-prosba')?.value || '' });
-      toast('Wysłane do Grażynki.', 'ok');
-      bezSkoku(renderPelny);
+      const sysWg = new Map(r.poz.map(x => [x.s, x.sys]));
+      sp.poz.forEach(x => { if (x.p === null) x.p = Math.max(0, sysWg.get(x.s) || 0); });
+      zapiszPozniej(); bezSkoku(renderPelny); return;
+    }
+    if (a === 'zatwierdz-inw') {
+      const r = wyliczenia(sp);
+      if (r.niepoliczone.length) { stan.filtr = 'niepoliczone'; bezSkoku(renderPelny); throw new Error(`Zostało ${r.niepoliczone.length} niepoliczonych pozycji – wpisz ilości (0, jeśli nie ma).`); }
+      const tak = await okno(`Zatwierdzić ${sp.numer}?`, `<p>Spis na ${esc(dzienTxt(sp.dataSpisu))} · braki: ${r.braki.length} · nadwyżki: ${r.nadwyzki.length} · wartość różnic ${esc(kwotaTxt(r.wartosc))}.</p>
+        <p>Po zatwierdzeniu pobierzesz pliki EPP (PW i RW) z datą ${esc(dzienTxt(String(sp.dataSpisu).slice(0, 10)))}.</p>`,
+        [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Zatwierdź', wartosc: true }]);
+      if (!tak) return;
+      clearTimeout(zegarZapisu);
+      sp.status = 'zatwierdzone'; sp.zatwierdzono = teraz();
+      await zapisz(doZapisu(sp));
+      try { localStorage.removeItem(KOPIA); } catch { /* bez znaczenia */ }
+      bezSkoku(renderPelny); toast('Zatwierdzone. Pobierz pliki EPP i wczytaj w Subiekcie.', 'ok', 6000); return;
+    }
+    if (a === 'odblokuj') {
+      const tak = await okno('Cofnąć zatwierdzenie?', '<p>Jeśli pliki PW/RW są już w Subiekcie, po poprawkach usuń je tam i wczytaj nowe.</p>',
+        [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Cofnij', wartosc: true }]);
+      if (!tak) return;
+      sp.status = 'w toku'; sp.zatwierdzono = '';
+      await zapisz(doZapisu(sp)); bezSkoku(renderPelny); return;
+    }
+    if (a === 'anuluj-inw') {
+      const tak = await okno(`Anulować ${sp.numer}?`, '<p>Inwentaryzacja zostanie na liście jako anulowana.</p>',
+        [{ etykieta: 'Nie', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Anuluj inwentaryzację', wartosc: true }]);
+      if (!tak) return;
+      clearTimeout(zegarZapisu);
+      sp.status = 'anulowane';
+      await zapisz(doZapisu(sp)); stan.ed = null; renderPelny();
     }
   } catch (err) { toast(err.message, 'blad', 8000); }
 }
 
 function wejsciePelne(e) {
-  if (e.target.dataset.pole === 'wszystkie') { stan.wszystkie = e.target.checked; bezSkoku(renderPelny); }
+  const pole = e.target.dataset.pole;
+  const sp = stan.ed;
+  if (!sp) return;
+  if ((pole === 'szukaj' || pole === 'dodaj') && e.type === 'input') {
+    stan[pole] = e.target.value;
+    bezSkoku(renderPelny);
+    const i = $(`[data-pole="${pole}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+    return;
+  }
+  if (pole === 'filtr') { stan.filtr = e.target.value; bezSkoku(renderPelny); return; }
+  if (pole === 'uwagi') { sp.uwagi = e.target.value; zapiszPozniej(); return; }
+  if (pole === 'ruch' && e.type === 'change') {
+    const r = sp.ruchy.find(x => x.id === e.target.closest('[data-r]')?.dataset.r);
+    if (r) { r.uw = e.target.checked; stan.ruchyOtwarte = true; zapiszPozniej(); bezSkoku(renderPelny); }
+    return;
+  }
+  if (pole === 'p' && e.type === 'input') {
+    const s = e.target.closest('[data-s]')?.dataset.s;
+    const x = sp.poz.find(y => y.s === s);
+    if (!x) return;
+    const t = e.target.value.trim();
+    const n = liczba(t);
+    x.p = t === '' ? null : (isFinite(n) && n >= 0 ? n : x.p);
+    zapiszPozniej(); odswiezWierszPelny(s);
+  }
 }
 
+/** Enter w polu „Policzono” → następne pole (jak przepisywanie kartki z góry na dół). */
+function klawiszPelny(e) {
+  if (e.key !== 'Enter' || e.target.dataset?.pole !== 'p') return;
+  e.preventDefault();
+  const pola = [...document.querySelectorAll('.inw-spis input[data-pole="p"]')];
+  const i = pola.indexOf(e.target);
+  if (pola[i + 1]) { pola[i + 1].focus(); pola[i + 1].select(); }
+}
+
+let klawiszeGotowe = false;
 export const ekran = {
-  render: () => (trybProsty() ? renderProsty() : renderPelny()),
+  render: () => {
+    if (!trybProsty() && !klawiszeGotowe) { document.addEventListener('keydown', klawiszPelny); klawiszeGotowe = true; }
+    return trybProsty() ? renderProsty() : renderPelny();
+  },
   klik: e => (trybProsty() ? klikProsty(e) : klikPelny(e)),
   wejscie: e => (trybProsty() ? wejscieProste(e) : wejsciePelne(e)),
   zmiana: e => (trybProsty() ? zmianaProsta(e) : wejsciePelne(e)),

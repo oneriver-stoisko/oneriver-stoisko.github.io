@@ -818,3 +818,17 @@ a.dup-pasek { display: block; text-decoration: none; font-weight: 700; }
 .pr-spoza { margin: 0 0 12px; }
 .pr-k-nazwa small { display: block; font-size: 13px; font-weight: 400; color: var(--szary); }
 .pr-wa { border-color: var(--whatsapp) !important; color: var(--whatsapp) !important; }
+
+/* Inwentaryzacja – Darius wpisuje z kartki (0.29.0) */
+.inw-ruchy summary { cursor: pointer; }
+.inw-ruchy summary small { color: var(--szary); }
+.inw-lista-ruchow { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
+.inw-lista-ruchow label { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 10px; background: var(--papier-2); }
+.inw-lista-ruchow input { margin-top: 3px; flex: none; }
+.inw-lista-ruchow small { display: block; color: var(--szary); }
+.inw-filtry { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin: 8px 0; }
+.inw-filtry .pole { flex: 1 1 180px; }
+.inw-spis tr.inw-kat td { background: var(--papier-2); font-weight: 700; text-align: left !important; }
+.inw-spis tr.inw-ok td.inw-rozn { color: var(--na-ok); }
+.inw-pole-tab { width: 64px; text-align: center; font-size: 16px; font-weight: 700; padding: 4px; border: 1.5px solid var(--linia); border-radius: 8px; }
+.inw-spis td small { color: var(--szary); }
