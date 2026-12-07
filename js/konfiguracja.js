@@ -1,7 +1,7 @@
 // Stałe aplikacji stoiska. Dane do płatności są domyślne dla wszystkich urządzeń;
 // na danym urządzeniu można je zmienić w Ustawieniach.
 
-export const WERSJA = '0.29.0';
+export const WERSJA = '0.29.1';
 // Zakładka „Liczenie” u Grażynki (inwentaryzacja w telefonie). Na razie wyłączona: Grażynka liczy na kartce, Darius wpisuje w Sklep → Inwentaryzacja.
 export const LICZENIE_U_GRAZYNKI = false;
 

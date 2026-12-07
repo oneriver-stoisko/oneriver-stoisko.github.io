@@ -482,7 +482,10 @@ function htmlEdycji() {
         <div class="przyciski"><button type="button" data-akcja="zapisz-daty">Zapisz daty i przelicz ruchy</button><button type="button" class="drugorzedny" data-akcja="daty">Anuluj</button></div></form>` : ''}
     <div class="przyciski">
       <button type="button" class="drugorzedny" data-akcja="arkusz-pusty">🖨 Arkusz do liczenia (bez stanów)</button>
-      ${zamknieta ? '' : '<button type="button" class="drugorzedny" data-akcja="daty">Zmień daty</button>'}
+      ${zamknieta ? '' : `<button type="button" class="drugorzedny" data-akcja="csv-wczytaj">⬆︎ Wczytaj CSV z ilościami</button>
+        <button type="button" class="drugorzedny" data-akcja="csv-szablon">⬇︎ Szablon CSV</button>
+        <input type="file" id="inw-csv" accept=".csv,.txt,text/csv,text/plain" hidden>
+        <button type="button" class="drugorzedny" data-akcja="daty">Zmień daty</button>`}
     </div>
     ${htmlRuchow(sp, zamknieta)}
     ${htmlPodsumowania(r)}
@@ -603,6 +606,88 @@ function arkuszPdf(sp) {
   otworzHtml(html, `Arkusz_${sp.numer}.html`);
 }
 
+// ───────── CSV z ilościami ─────────
+// Szablon: Lp;Symbol;Nazwa;Policzono (kolejność jak na arkuszu do liczenia). Wczytanie: kolumna z symbolem
+// (Symbol / Indeks / Kod) albo nazwą i kolumna z ilością (Policzono / Ilość / Stan / Szt.). Separator ; , lub tabulator,
+// przecinek dziesiętny, UTF-8 albo Windows-1250 (Excel). Pozycje spoza CSV zostają bez zmian.
+
+function szablonCsv(sp) {
+  const r = wyliczenia(sp);
+  const pole = v => (/[;"\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const wiersze = [['Lp', 'Symbol', 'Nazwa', 'Policzono'], ...r.poz.map((x, i) => [i + 1, x.s, x.n, x.p === null ? '' : liczbaNaTekst(x.p)])];
+  pobierzPlik(`Spis_${sp.numer}.csv`, new TextEncoder().encode('﻿' + wiersze.map(w => w.map(pole).join(';')).join('\r\n') + '\r\n'));
+}
+
+function rozbierzCsv(tekst) {
+  const linie = tekst.replace(/^﻿/, '').split(/\r\n|\n|\r/).filter(l => l.trim());
+  if (!linie.length) return [];
+  const pierwsza = linie[0];
+  const sep = ['\t', ';', ','].map(s => [s, pierwsza.split(s).length]).sort((a, b) => b[1] - a[1])[0][0];
+  return linie.map(l => {
+    const pola = []; let biez = '', cud = false;
+    for (let i = 0; i < l.length; i++) {
+      const c = l[i];
+      if (cud) { if (c === '"' && l[i + 1] === '"') { biez += '"'; i++; } else if (c === '"') cud = false; else biez += c; }
+      else if (c === '"') cud = true;
+      else if (c === sep) { pola.push(biez.trim()); biez = ''; }
+      else biez += c;
+    }
+    pola.push(biez.trim());
+    return pola;
+  });
+}
+
+async function wczytajCsv(plik) {
+  const sp = stan.ed;
+  if (!plik || !sp) return;
+  const bajty = new Uint8Array(await plik.arrayBuffer());
+  let tekst;
+  try { tekst = new TextDecoder('utf-8', { fatal: true }).decode(bajty); } catch { tekst = new TextDecoder('windows-1250').decode(bajty); }
+  const wiersze = rozbierzCsv(tekst);
+  if (!wiersze.length) throw new Error('Plik jest pusty.');
+  const norm = s => normalizuj(s).replace(/[^a-z0-9]/g, '');
+  const nagl = wiersze[0].map(norm);
+  const szukaj = wzory => { for (const w of wzory) { const i = nagl.findIndex(h => w.test(h)); if (i >= 0) return i; } return -1; };
+  let iSym = szukaj([/^symbol/, /^indeks/, /^kod/]);
+  let iNaz = szukaj([/^nazwa/, /^produkt/, /^towar/]);
+  let iIle = szukaj([/policz/, /^ilosc/, /^ilo/, /^stan/, /^szt/]);
+  let dane0 = 1;
+  if (iIle < 0) {   // bez nagłówka: symbol w pierwszej kolumnie, ilość w ostatniej
+    dane0 = 0; iSym = 0; iIle = wiersze[0].length - 1; iNaz = -1;
+  }
+  if (iSym < 0 && iNaz < 0) throw new Error('Nie znalazłem kolumny z symbolem ani z nazwą produktu.');
+  const wgSymbolu = new Map(), wgNazwy = new Map();
+  sp.poz.forEach(x => { wgSymbolu.set(norm(x.s), x); wgNazwy.set(norm(x.n), x); });
+  dane.cennik.forEach(w => { if (!wgNazwy.has(norm(w.nazwa))) wgNazwy.set(norm(w.nazwa), { s: w.symbol, n: w.nazwa, nowy: true }); if (!wgSymbolu.has(norm(w.symbol))) wgSymbolu.set(norm(w.symbol), { s: w.symbol, n: w.nazwa, nowy: true }); });
+  let wpisane = 0, dodane = 0, puste = 0;
+  const nieznane = [], zle = [];
+  for (const w of wiersze.slice(dane0)) {
+    const ileTxt = String(w[iIle] ?? '').trim();
+    const symbol = iSym >= 0 ? String(w[iSym] ?? '').trim() : '';
+    const nazwa = iNaz >= 0 ? String(w[iNaz] ?? '').trim() : '';
+    if (!symbol && !nazwa) continue;
+    if (ileTxt === '') { puste++; continue; }
+    const ile = liczba(ileTxt.replace(/\s|szt\.?/gi, ''));
+    if (!isFinite(ile) || ile < 0) { zle.push(`${symbol || nazwa}: „${ileTxt}”`); continue; }
+    let x = (symbol && wgSymbolu.get(norm(symbol))) || (nazwa && (wgNazwy.get(norm(nazwa)) || wgSymbolu.get(norm(nazwa))));
+    if (!x) { nieznane.push(symbol || nazwa); continue; }
+    if (x.nowy) {
+      const wr = wariantZ(x.s);
+      const nowa = { s: x.s, n: x.n, imp: n0(wr?.stanGr), p: null };
+      sp.poz.push(nowa); wgSymbolu.set(norm(x.s), nowa); wgNazwy.set(norm(x.n), nowa); x = nowa; dodane++;
+    }
+    x.p = ile; wpisane++;
+  }
+  zapiszPozniej(); stan.filtr = 'wszystkie'; bezSkoku(renderPelny);
+  const r = wyliczenia(sp);
+  await okno('Wczytano CSV', `<p>Wpisane ilości: <b>${wpisane}</b>${dodane ? ` (w tym ${dodane} produktów dodanych do listy)` : ''}.
+    ${puste ? ` Puste w pliku: ${puste} (bez zmian).` : ''}</p>
+    <p>Na liście niepoliczone: <b>${r.niepoliczone.length}</b> · braki: ${r.braki.length} · nadwyżki: ${r.nadwyzki.length}.</p>
+    ${nieznane.length ? `<p><b>Nie rozpoznano (${nieznane.length}):</b> ${nieznane.slice(0, 20).map(esc).join(', ')}${nieznane.length > 20 ? '…' : ''}</p>` : ''}
+    ${zle.length ? `<p><b>Zła ilość (${zle.length}):</b> ${zle.slice(0, 20).map(esc).join(', ')}</p>` : ''}`,
+  [{ etykieta: 'OK', wartosc: true }]);
+}
+
 // ───────── zdarzenia ─────────
 
 async function klikPelny(e) {
@@ -633,6 +718,8 @@ async function klikPelny(e) {
     if (!sp) return;
     if (a === 'lista') { stan.ed = null; window.scrollTo(0, 0); renderPelny(); return; }
     if (a === 'arkusz-pusty') { arkuszPusty(sp); return; }
+    if (a === 'csv-szablon') { szablonCsv(sp); return; }
+    if (a === 'csv-wczytaj') { const i = $('#inw-csv'); if (i) { i.value = ''; i.click(); } return; }
     if (a === 'pdf') { arkuszPdf(sp); return; }
     if (a === 'epp-pw') { plikEpp(sp, 'PW'); return; }
     if (a === 'epp-rw') { plikEpp(sp, 'RW'); return; }
@@ -713,6 +800,7 @@ function wejsciePelne(e) {
     return;
   }
   if (pole === 'filtr') { stan.filtr = e.target.value; bezSkoku(renderPelny); return; }
+  if (e.target.id === 'inw-csv' && e.type === 'change') { wczytajCsv(e.target.files?.[0]).catch(err => toast(err.message, 'blad', 8000)); return; }
   if (pole === 'uwagi') { sp.uwagi = e.target.value; zapiszPozniej(); return; }
   if (pole === 'ruch' && e.type === 'change') {
     const r = sp.ruchy.find(x => x.id === e.target.closest('[data-r]')?.dataset.r);
