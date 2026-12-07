@@ -86,12 +86,14 @@ const POZNIEJ = /^(pozniej|potem|jutro|przelewem_pozniej)$/;
 const RESZTA = /^(reszta|reszte|resztka|pozostale|reszty)$/;
 const FORMY = [[/^(gotowka|gotowke|gotowki|gotowkowo|gotowa|cash|kesz|gotowka)$/, 'Gotówka'], [/^(blik|blikiem|blika|bliku|blick|blikem)$/, 'BLIK'],
   [/^(karta|karte|karty|kartka|kartke|terminal|terminalem|zblizeniowo|platnicza|platnicze)$/, 'Karta'], [/^(przelew|przelewem|przelewu|qr|kod_qr|kodem|revolut|revolutem)$/, 'Przelew']];
-const PLATNOSC = /^(platnosc|platnosci|placi|placa|zaplaci|zaplaca|platne|platny|forma)$/;
+const PLATNOSC = /^(platnosc|platnosci|placi|placa|zaplaci|zaplaca|platne|platny|forma|podzielona|podzielony|mieszana|mieszany|dzielona)$/;
+const SPOZA = /^(spoza|poza)$/;
+const POMIN_KLIENT = new Set(['nazywa', 'nazywam', 'nazwie', 'imie', 'imieniu', 'sie', 'to', 'jest', 'o', 'nazwisku']);
 const WYPELNIACZE = new Set(['i', 'oraz', 'a', 'do', 'tego', 'jeszcze', 'poprosze', 'prosze', 'na', 'miejscu', 'z', 'w', 'to', 'tak', 'ten', 'ta', 'te', 'tez',
   'plus', 'takze', 'dodaj', 'dodac', 'dodatkowo', 'rape', 'rap', 'rappe', 'rapé', 'zamowienie', 'zamowienia', 'sprzedaz', 'sprzedalem', 'sprzedalam', 'bierze', 'wzial', 'wziela',
   'kupil', 'kupila', 'kupuje', 'chce', 'chcial', 'chciala', 'chcialby', 'chcialaby', 'mam', 'ma', 'jest', 'bylo', 'byl', 'byla', 'no', 'yyy', 'eee', 'hmm', 'ok', 'okej',
   'dobra', 'dobrze', 'wiec', 'czyli', 'tam', 'tu', 'sie', 'mu', 'jej', 'jemu', 'go', 'od', 'przez', 'u', 'o', 'nas', 'mnie', 'tylko', 'jedna_sztuka', 'by', 'bedzie',
-  'kazdy', 'kazda', 'kazdego', 'tej', 'tego', 'calosc', 'calosci', 'wszystko', 'razem', 'suma', 'koniec', 'dzieki', 'dziekuje', 'potwierdzam', 'wariant', 'wersja',
+  'produkt', 'produkty', 'produktu', 'kazdy', 'kazda', 'kazdego', 'tej', 'tego', 'calosc', 'calosci', 'wszystko', 'razem', 'suma', 'koniec', 'dzieki', 'dziekuje', 'potwierdzam', 'wariant', 'wersja',
   'wersji', 'opakowaniu', 'sloiczek', 'sloiczku', 'rozmiar', 'rozmiarze', 'kolor', 'paragon', 'bez', 'nie', 'ze', 'jako', 'reszta']);
 const ROZMIARY = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
 const SLOWA_NAZW_POMIJANE = new Set(['rape', 'de', 'do', 'da', 'z', 'i', 'o', 'the', 'la', 'el']);
@@ -138,41 +140,87 @@ const wartoscWariantu = w => {
   return r >= 0 ? { rozmiar: t.toUpperCase() } : null;
 };
 
-/** Indeks produktów do dopasowania: słowa nazwy (bez „Rape”, „de”…) w zapisie fonetycznym. */
+/** Indeks produktów do dopasowania: słowa nazwy (bez „Rape”, „de”…) w zapisie fonetycznym + cała nazwa sklejona. */
 export function indeksProduktow(produkty) {
   return produkty.map(p => {
-    const slowa = normalizuj(p.produkt).replace(/#\s*\d+/g, ' ').replace(/[:–-]/g, '').split(/[^a-z0-9]+/).filter(Boolean)
-      .filter(w => !SLOWA_NAZW_POMIJANE.has(w) && !/\d/.test(w)).map(fonetycznie).filter(w => w.length >= 2);
+    const czyste = normalizuj(p.produkt).replace(/#\s*\d+/g, ' ').replace(/[:–-]/g, '').split(/[^a-z0-9]+/).filter(Boolean).filter(w => !/\d/.test(w));
+    const slowa = czyste.filter(w => !SLOWA_NAZW_POMIJANE.has(w)).map(fonetycznie).filter(w => w.length >= 2);
+    const pelny = fonetycznie(czyste.filter(w => w !== 'rape').join(''));      // „Veia de Paje: Fulni-o” → weiadepaiefulnio
     const numer = /#\s*(\d+)/.exec(p.produkt)?.[1] || '';
-    return { p, slowa, numer, dl: slowa.join('').length };
+    return { p, slowa, pelny, numer, dl: slowa.join('').length };
   }).filter(x => x.slowa.length || x.numer);
+}
+
+/** Słowa kluczowe (płatność, klient, telefon, jednostki…) nigdy nie zaczynają nazwy produktu. */
+const kluczowe = w => KLIENT.test(w) || TELEFON.test(w) || PLATNOSC.test(w) || ZAPLACONE.test(w) || POZNIEJ.test(w) || RABAT.test(w) || PROCENT.test(w)
+  || RESZTA.test(w) || SZT.test(w) || RAZY.test(w) || ZL.test(w) || CENA_PRZED.test(w) || JEDN_G.test(w) || JEDN_ML.test(w) || SPOZA.test(w)
+  || FORMY.some(([re]) => re.test(w)) || POMIN_KLIENT.has(w);
+const slowoNazwy = tok => tok?.t === 'slowo' && !kluczowe(tok.w);
+
+/** Pierwsza liczba (gramatura) w 3 żetonach za dopasowaniem i czy padła jednostka. */
+function liczbaZa(z, j) {
+  for (let k = j; k < j + 3 && k < z.length; k++) {
+    if (z[k].t === 'liczba') { const n = z[k + 1]; return { v: z[k].v, jedn: n?.t === 'slowo' ? (JEDN_G.test(n.w) ? 'g' : JEDN_ML.test(n.w) ? 'ml' : '') : '' }; }
+    if (z[k].t === 'sep' || (z[k].t === 'slowo' && !WYPELNIACZE.has(z[k].w))) return null;
+  }
+  return null;
 }
 
 /** Najlepsze dopasowanie produktu zaczynające się od żetonu i; zwraca { kandydaci, koniec, wynik } albo null. */
 function dopasuj(z, i, indeks) {
-  if (z[i]?.t !== 'slowo' || WYPELNIACZE.has(z[i].w) || z[i].s.length < 3) return null;
+  if (z[i]?.t !== 'slowo' || WYPELNIACZE.has(z[i].w) || kluczowe(z[i].w) || z[i].s.length < 3) return null;
   let najlepsze = [], najWynik = 0, najKoniec = i;
+  const rozwaz = (x, wynik, j) => {
+    // gramatura tuż za nazwą: produkt, który ma taki wariant, wygrywa (np. „Yawanawa 24 g” = rapé, nie koszulka „Yawanaw”)
+    const l = liczbaZa(z, j);
+    if (l) {
+      if (wariantO(x.p, l.v, l.jedn)) wynik += 3;
+      else if (l.jedn) wynik -= 3;
+    }
+    if (wynik > najWynik + 0.01) { najWynik = wynik; najlepsze = [x]; najKoniec = j; }
+    else if (Math.abs(wynik - najWynik) <= 0.01 && wynik > 0) {
+      if (j > najKoniec) { najlepsze = [x]; najKoniec = j; }
+      else if (j === najKoniec && !najlepsze.includes(x)) najlepsze.push(x);
+    }
+  };
   for (const x of indeks) {
     const T = x.slowa;
+    // a) słowo po słowie (z odmianą, literówkami, pominiętym słowem nazwy i rozbitym słowem „jawa nawa” → yawanawa)
+    let najX = -Infinity, koniecX = i;
     for (let start = 0; start < T.length; start++) {
-      if (!podobne(z[i].s, T[start])) continue;
+      const sklejone2 = slowoNazwy(z[i + 1]) ? z[i].s + z[i + 1].s : '';
+      if (!podobne(z[i].s, T[start]) && !(sklejone2 && podobne(sklejone2, T[start]))) continue;
       let j = i, t = start, wynik = 0;
       while (j < z.length && t < T.length && z[j].t === 'slowo') {
-        const pod = podobienstwo(z[j].s, T[t]);
-        if (pod) { wynik += pod; j++; t++; }
+        const s2 = slowoNazwy(z[j + 1]) ? z[j].s + z[j + 1].s : '';
+        const s3 = s2 && slowoNazwy(z[j + 2]) ? s2 + z[j + 2].s : '';
+        const p1 = podobienstwo(z[j].s, T[t]), p2 = s2 ? podobienstwo(s2, T[t]) : 0, p3 = s3 ? podobienstwo(s3, T[t]) : 0;
+        if (p3 > Math.max(p1, p2)) { wynik += p3; j += 3; t++; }
+        else if (p2 > p1) { wynik += p2; j += 2; t++; }
+        else if (p1) { wynik += p1; j++; t++; }
         else if (SLOWA_NAZW_POMIJANE.has(z[j].w)) j++;
-        else if (j + 1 < z.length && z[j + 1].t === 'slowo' && z[j].s + z[j + 1].s === T[t]) { wynik += T[t].length; j += 2; t++; }   // „fulni o” → fulnio
         else if (t + 1 < T.length && podobienstwo(z[j].s, T[t + 1])) { wynik -= 1; t++; }                               // pominięte słowo nazwy: „veia fulnio”
         else break;
       }
       if (start === 0 && t === T.length) wynik += 2;            // cała nazwa
       wynik -= (T.length - (t - start)) * 0.5;                   // brakujące słowa nazwy
-      if (wynik > najWynik + 0.01) { najWynik = wynik; najlepsze = [x]; najKoniec = j; }
-      else if (Math.abs(wynik - najWynik) <= 0.01 && wynik > 0) {
-        if (j > najKoniec) { najlepsze = [x]; najKoniec = j; }
-        else if (j === najKoniec && !najlepsze.includes(x)) najlepsze.push(x);
+      if (wynik > najX) { najX = wynik; koniecX = j; }
+    }
+    // b) cała nazwa sklejona z 1–5 słów mowy („wyjadę paje fulño” ~ „Veia de Paje Fulni-o”)
+    if (x.pelny.length >= 5) {
+      let sklejone = '';
+      for (let k = 0; k < 5 && slowoNazwy(z[i + k]); k++) {
+        sklejone += z[i + k].s;
+        if (sklejone.length > x.pelny.length + 2) break;
+        if (Math.abs(sklejone.length - x.pelny.length) > 2) continue;
+        const l = lev(sklejone, x.pelny);
+        if (l <= Math.max(1, Math.floor(x.pelny.length / 6))) {
+          const wynik = x.pelny.length + 2 - 1.5 * l;
+          if (wynik > najX) { najX = wynik; koniecX = i + k + 1; }
+        }
       }
     }
+    if (najX > 0) rozwaz(x, najX, koniecX);
   }
   if (!najlepsze.length || najWynik < 3) return null;
   // remis: krótsza nazwa (pełne dopasowanie) wygrywa; z tą samą nazwą różne produkty → do wyboru
@@ -200,7 +248,7 @@ function wariantO(p, v, jedn) {
  * Pozycja: { klucz, produkty: [kandydaci], wariant (obiekt cennika lub null), ilosc, iloscDomyslna, cena (zł/szt. lub null), fragment }.
  */
 export function analizuj(tekst, { produkty = [], klienci = [], indeks } = {}) {
-  const wynik = { pozycje: [], forma: '', gotowka: null, zaplacone: null, rabat: null, telefon: '', klient: null, nieznane: [], tekst };
+  const wynik = { pozycje: [], forma: '', gotowka: null, zaplacone: null, rabat: null, telefon: '', klient: null, spoza: false, nieznane: [], tekst };
   // telefon: 9 cyfr (z odstępami / myślnikami), opcjonalnie +48 / kierunkowy
   let t = String(tekst || '');
   const tel = /(\+?\d{2}[\s-]?)?(\d{3}[\s-]?\d{3}[\s-]?\d{3})(?!\d)/.exec(t);
@@ -246,11 +294,16 @@ export function analizuj(tekst, { produkty = [], klienci = [], indeks } = {}) {
     }
     if (PROCENT.test(w) && z[i - 1]?.t === 'liczba' && !uzyte[i - 1]) { wynik.rabat = z[i - 1].v; uzyte[i] = uzyte[i - 1] = true; continue; }
     if (TELEFON.test(w)) { uzyte[i] = true; continue; }
+    if (SPOZA.test(w) && /^cenni/.test(z[i + 1]?.w || '')) {
+      uzyte[i] = uzyte[i + 1] = true; wynik.spoza = true;
+      if (/^produkt/.test(z[i - 1]?.w || '')) uzyte[i - 1] = true;
+      continue;
+    }
     if (KLIENT.test(w)) {
       // imię / nazwa: do 3 kolejnych słów, które nie są produktem ani słowem kluczowym
       const slowa = [];
       let k = i + 1;
-      if (/^(pan|pani|pana)$/.test(z[k]?.w || '')) { uzyte[k] = true; k++; }
+      while (k < z.length && z[k].t === 'slowo' && (POMIN_KLIENT.has(z[k].w) || /^(pan|pani|pana)$/.test(z[k].w))) { uzyte[k] = true; k++; }   // „nazywa się”, „pani”
       while (k < z.length && slowa.length < 3 && z[k].t === 'slowo' && !uzyte[k] && !WYPELNIACZE.has(z[k].w) && !FORMY.some(([re]) => re.test(z[k].w))
         && !PLATNOSC.test(z[k].w) && !ZAPLACONE.test(z[k].w) && !RABAT.test(z[k].w) && !TELEFON.test(z[k].w)) { slowa.push(z[k].surowe); uzyte[k] = true; k++; }
       if (slowa.length) { uzyte[i] = true; wynik.klient = { tekst: slowa.join(' '), kandydaci: [] }; }

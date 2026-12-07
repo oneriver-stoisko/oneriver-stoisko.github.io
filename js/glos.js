@@ -67,6 +67,7 @@ function wynik(u0) {
   const forma = u.forma || a.forma;
   const gotowkaTxt = u.gotowkaTxt !== '' ? u.gotowkaTxt : (a.gotowka !== null ? liczbaNaTekst(a.gotowka) : '');
   const zaplacone = u.zaplacone !== null ? u.zaplacone : (a.zaplacone ?? false);
+  if (a.spoza) blokady.push('Produkt spoza cennika: dodaj go w zwykłych krokach – przycisk „Popraw w zwykłych krokach” na dole.');
   if (!forma) blokady.push('Jak klient płaci? Powiedz „gotówka”, „BLIK”, „karta” albo „przelew” – albo dotknij poniżej.');
   if (forma === 'Podzielona') {
     const got = liczba(gotowkaTxt);
