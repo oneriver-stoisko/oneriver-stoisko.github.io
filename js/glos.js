@@ -5,7 +5,8 @@
 // Ostrzeżenia (nie blokują): brak na stanie INC, nierozpoznane słowa, nowy klient, zła gramatura itp.
 // Zapis jak „Na miejscu”: INCO, magazyn INC (Elsterska), wydarzenie z ekranu „Nowe”. Skrót z ikony aplikacji: ./#glos.
 
-import { $, esc, kwotaTxt, liczba, liczbaNaTekst, uuid, toast, bezSkoku } from './util.js';
+import { $, esc, kwotaTxt, liczba, liczbaNaTekst, uuid, toast, bezSkoku, okno } from './util.js';
+import * as sync from './sync.js';
 import { dane, klient, cenaKlienta, telefonE164 } from './dane.js';
 import { ustawienia } from './api.js';
 import { analizuj, indeksProduktow } from './glos-analiza.js';
@@ -14,7 +15,7 @@ import { poZapisieGlosowym, zGlosu } from './prosty.js';
 
 const KLUCZ = 'or-stoisko-glos';
 const FORMY = [['Gotówka', '💵 Gotówka'], ['BLIK', '📱 BLIK'], ['Karta', '💳 Karta'], ['Przelew', '🏦 Przelew / QR'], ['Podzielona', '💵+📱 Gotówka + BLIK']];
-const pusty = () => ({ tekst: '', u: { produkt: {}, wariant: {}, ilosc: {}, usun: [], forma: '', gotowkaTxt: '', zaplacone: null, klientId: '', bezKlienta: false, nazwa: null, telefon: null } });
+const pusty = () => ({ tekst: '', zrodlo: '', u: { produkt: {}, wariant: {}, ilosc: {}, usun: [], forma: '', gotowkaTxt: '', zaplacone: null, klientId: '', bezKlienta: false, nazwa: null, telefon: null } });
 let g = (() => { try { return { ...pusty(), ...JSON.parse(localStorage.getItem(KLUCZ) || '{}') }; } catch { return pusty(); } })();
 const zachowaj = () => { try { localStorage.setItem(KLUCZ, JSON.stringify(g)); } catch { /* bez znaczenia */ } };
 
@@ -27,10 +28,10 @@ const stanInc = w => (w && w.stanInc !== undefined && w.stanInc !== null ? w.sta
 
 // ───────── analiza → podsumowanie ─────────
 
-function wynik() {
+function wynik(u0) {
   if (indeksDla !== dane.produkty) { indeks = indeksProduktow(dane.produkty); indeksDla = dane.produkty; }
   const a = analizuj(g.tekst, { produkty: dane.produkty, klienci: dane.klienci, indeks });
-  const u = g.u;
+  const u = u0 || g.u;
   const blokady = [], uwagi = [];
   // klient
   let k = u.klientId ? klient(u.klientId) : null;
@@ -142,7 +143,7 @@ function render() {
       <p class="gl-chwilowy" id="gl-chwilowy" ${chwilowy ? '' : 'hidden'}>${esc(chwilowy)}</p>
       <div class="gl-mowa-przyciski">
         ${SR ? `<button type="button" class="gl-mikrofon${slucha ? ' slucha' : ''}" data-akcja="mikrofon" aria-pressed="${slucha}">${slucha ? '■ Stop' : '🎤 Mów'}</button>` : ''}
-        ${g.tekst ? '<button type="button" class="drugorzedny" data-akcja="wyczysc">Wyczyść</button>' : ''}
+        ${g.tekst ? '<button type="button" class="drugorzedny" data-akcja="wyczysc">Wyczyść</button><button type="button" class="drugorzedny" data-akcja="zglos" title="Zapisz frazę w rejestrze do poprawy reguł">⚑ Zgłoś frazę</button>' : ''}
       </div>
       <p class="podpowiedz">${SR ? 'Mów po kolei: produkt, gramatura, ilość, płatność, klient. ' : ''}Możesz też dyktować klawiaturą (Wispr Flow albo 🎙 na klawiaturze) – podsumowanie odświeża się samo.</p>
     </div>
@@ -184,11 +185,43 @@ function startMowy() {
     };
     rozp.onend = () => { if (slucha) { try { rozp.start(); } catch { slucha = false; bezSkoku(render); } } else { chwilowy = ''; bezSkoku(render); } };
     rozp.start();
-    slucha = true;
+    slucha = true; g.zrodlo = 'mikrofon';
     navigator.vibrate?.(30);
   } catch (err) { slucha = false; toast('Nie udało się włączyć mikrofonu: ' + (err?.message || err), 'blad', 6000); }
 }
 function stopMowy() { slucha = false; try { rozp?.stop(); } catch { /* już zatrzymane */ } }
+
+// ───────── rejestr fraz (karta GLOS_FRAZY) ─────────
+// Zapisywane są frazy, z którymi analiza miała kłopot (blokady, ostrzeżenia, nierozpoznane słowa) albo które trzeba było
+// poprawiać ręcznie, porzucone i zgłoszone przyciskiem „⚑”. Służy do stopniowego dopisywania reguł w glos-analiza.js.
+
+function poprawki() {
+  const surowe = wynik(pusty().u);
+  const frag = k => surowe.a.pozycje.find(p => p.klucz === k)?.fragment || k;
+  const u = g.u, l = [];
+  Object.entries(u.produkt).forEach(([k, v]) => l.push({ co: 'produkt', fragment: frag(k), wybrano: dane.produkty.find(p => p.klucz === v)?.produkt || v }));
+  Object.entries(u.wariant).forEach(([k, v]) => l.push({ co: 'wariant', fragment: frag(k), wybrano: dane.cennik.find(c => c.symbol === v)?.nazwa || v }));
+  Object.entries(u.ilosc).forEach(([k, v]) => l.push({ co: 'ilosc', fragment: frag(k), wybrano: v }));
+  u.usun.forEach(k => l.push({ co: 'usunieto', fragment: frag(k) }));
+  if (u.forma && u.forma !== surowe.forma) l.push({ co: 'platnosc', uslyszano: surowe.forma || '', wybrano: u.forma });
+  if (u.klientId) l.push({ co: 'klient', uslyszano: surowe.a.klient?.tekst || '', wybrano: klient(u.klientId)?.nazwa || u.klientId });
+  if (u.bezKlienta) l.push({ co: 'klient', uslyszano: surowe.a.klient?.tekst || '', wybrano: '(bez klienta / zmiana)' });
+  if (u.nazwa !== null && u.nazwa !== surowe.nazwa) l.push({ co: 'nazwa klienta', uslyszano: surowe.nazwa, wybrano: u.nazwa });
+  return { surowe, lista: l };
+}
+
+/** Zapis frazy do rejestru (w kolejce – działa też bez internetu). wynikTyp: zapisane | do kroków | porzucone | zgłoszone. */
+function zapiszFraze(wynikTyp, { numer = '', uwagi = '' } = {}) {
+  if (!String(g.tekst || '').trim()) return;
+  const { surowe, lista } = poprawki();
+  const problemy = [...surowe.blokady, ...surowe.uwagi].filter(x => !/na stanie INC|^Rabat /.test(x));   // stan i rabat to nie problem z frazą
+  if (!problemy.length && !lista.length && wynikTyp === 'zapisane') return;      // poszło gładko – nie zaśmiecamy rejestru
+  const t = new Date(); const d = n => String(n).padStart(2, '0');
+  const u = ustawienia();
+  sync.zapisz([{ karta: 'GLOS_FRAZY', wiersze: [{ id: uuid(), czas: `${t.getFullYear()}-${d(t.getMonth() + 1)}-${d(t.getDate())} ${d(t.getHours())}:${d(t.getMinutes())}`,
+    aplikacja: 'stoisko', urzadzenie: [u.kod, u.kto].filter(Boolean).join(' · '), zrodlo: g.zrodlo || 'klawiatura', tekst: g.tekst.trim(),
+    problemy: problemy.join(' | '), poprawki: lista.length ? JSON.stringify(lista) : '', wynik: wynikTyp, numer, uwagi, status: 'nowe' }] }]).catch(() => {});
+}
 
 // ───────── zapis ─────────
 
@@ -210,6 +243,7 @@ async function zapisz(kanal, b) {
   b.disabled = true; b.textContent = 'Zapisuję…';
   try {
     const numer = await zapiszProste({ koszyk: koszykZ(r), platnosci: platnosciZ(r), telefon: r.telefon || '', nazwa: r.nazwa || '', magazyn: 'INC', klientId: r.k ? String(r.k.id) : '' });
+    zapiszFraze('zapisane', { numer });
     g = pusty(); zachowaj();
     poZapisieGlosowym(numer, kanal);
   } catch (err) {
@@ -228,8 +262,18 @@ async function klik(e) {
   const u = g.u;
   if (akcja === 'mikrofon') { if (slucha) stopMowy(); else startMowy(); bezSkoku(render); return; }
   if (akcja === 'zapisz') { await zapisz(v, b); return; }
-  if (akcja === 'kroki') { const r = wynik(); stopMowy(); zGlosu({ koszyk: koszykZ(r), forma: r.forma, gotowkaTxt: r.gotowkaTxt, zaplacone: r.zaplacone, telefon: r.telefon || '', nazwa: r.nazwa || '', klientId: r.k ? String(r.k.id) : '' }); g = pusty(); zachowaj(); return; }
-  if (akcja === 'wyczysc') { stopMowy(); g = pusty(); }
+  if (akcja === 'kroki') { const r = wynik(); stopMowy(); zapiszFraze('do kroków'); zGlosu({ koszyk: koszykZ(r), forma: r.forma, gotowkaTxt: r.gotowkaTxt, zaplacone: r.zaplacone, telefon: r.telefon || '', nazwa: r.nazwa || '', klientId: r.k ? String(r.k.id) : '' }); g = pusty(); zachowaj(); return; }
+  if (akcja === 'zglos') {
+    const tak = await okno('Zgłoś frazę do poprawy', `<p>Fraza trafi do rejestru, z którego dopisujemy nowe reguły rozpoznawania.</p>
+      <p class="gl-cytat">„${esc(g.tekst.trim())}”</p>
+      <label class="pole szeroka"><span class="etykieta">Co poszło nie tak? (nie trzeba)</span><input id="gl-zglos" maxlength="300" placeholder="np. „kroa” to Croa, nie Caneleiro"></label>`,
+      [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Zgłoś', wartosc: true }]);
+    if (!tak) return;
+    zapiszFraze('zgłoszone', { uwagi: $('#gl-zglos')?.value || '' });
+    toast('Dziękuję – fraza zapisana w rejestrze.', 'ok');
+    return;
+  }
+  if (akcja === 'wyczysc') { stopMowy(); zapiszFraze('porzucone'); g = pusty(); }
   else if (akcja === 'produkt' && k) { u.produkt[k] = v; delete u.wariant[k]; }
   else if (akcja === 'wariant' && k) u.wariant[k] = v;
   else if ((akcja === 'plus' || akcja === 'minus') && k) {
@@ -252,6 +296,7 @@ function wejscie(e) {
   const u = g.u;
   if (pole === 'tekst') {
     g.tekst = e.target.value;
+    if (!g.zrodlo) g.zrodlo = 'klawiatura';
     // nowy tekst = nowa analiza; ręczne wybory zostają dla pozycji o tym samym kluczu
     zachowaj();
     clearTimeout(zegar); zegar = setTimeout(odswiezPodsumowanie, 250);

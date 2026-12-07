@@ -19,12 +19,13 @@ export const KLUCZE = {
   CENY_POZIOMOW: r => String(r.id),
   USTAWIENIA: r => String(r.id),
   ZAPOTRZEBOWANIA: r => String(r.id),
+  GLOS_FRAZY: r => String(r.id),   // rejestr fraz zamówień głosowych – tylko zapis
   LISTA_MAILINGOWA: r => String(r.id),
   // tylko zapis (nowe wydarzenie ze Stoiska trafia do Finansów); nie pobieramy ich przy synchronizacji
   BUDZETY: r => String(r.id),
   BUDZET_POZYCJE: r => String(r.id),
 };
-const TYLKO_ZAPIS = new Set(['BUDZETY', 'BUDZET_POZYCJE']);
+const TYLKO_ZAPIS = new Set(['BUDZETY', 'BUDZET_POZYCJE', 'GLOS_FRAZY']);
 const pobieraneKarty = () => Object.keys(KLUCZE).filter(k => !TYLKO_ZAPIS.has(k));
 let kartyPobierane = pobieraneKarty();
 
