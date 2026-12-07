@@ -188,7 +188,8 @@ function htmlGotowe() {
 function htmlKontekstu() {
   if (!pelny()) return '';
   const u = ustawienia();
-  return `<p class="pr-kontekst">🛍️ Na miejscu · INCO · Elsterska${u.wydarzenie ? ` · <b>${esc(u.wydarzenie)}</b>` : ' · bez wydarzenia'} <a href="#nowe">zmień</a></p>`;
+  return `<p class="pr-kontekst">🛍️ Na miejscu · INCO · Elsterska${u.wydarzenie ? ` · <b>${esc(u.wydarzenie)}</b>` : ' · bez wydarzenia'} <a href="#nowe">zmień</a>
+    <a class="pr-glos-link" href="#glos">🎤 głosowo</a></p>`;
 }
 
 function render() {
@@ -262,6 +263,24 @@ const koszykDoZapisu = () => p.koszyk.map(({ symbol, nazwa, grupa, jm, cena_cenn
 function platnosciDoZapisu() {
   if (p.forma === 'Podzielona') return [{ forma: 'Gotówka', kwotaTxt: liczbaNaTekst(gotowka()), zaplacone: true }, { forma: 'BLIK', kwotaTxt: '', zaplacone: p.zaplacone }];
   return [{ forma: p.forma, kwotaTxt: '', zaplacone: p.forma === 'Gotówka' || p.forma === 'Karta' || p.zaplacone }];
+}
+
+/** Po zapisie z ekranu głosowego: ekran „Zapisano!” w „Na miejscu” (+ SMS / WhatsApp). */
+export function poZapisieGlosowym(numer, kanal) {
+  kluczP = KLUCZ + '-pelny';
+  p = { ...nowy(), numer };
+  zachowaj();
+  if (kanal) wyslijSms(numer, kanal);
+  if (location.hash !== '#miejsce') location.hash = '#miejsce'; else render();
+}
+
+/** „Popraw w zwykłych krokach”: koszyk, płatność i klient z głosówki → „Na miejscu”, krok „Sprawdź ilości i ceny”. */
+export function zGlosu({ koszyk, forma, gotowkaTxt, zaplacone, telefon, nazwa, klientId }) {
+  kluczP = KLUCZ + '-pelny';
+  p = { ...nowy(), koszyk: koszyk.map(x => ({ k: uuid(), ...x })), forma: forma || '', gotowkaTxt: gotowkaTxt || '', zaplacone: Boolean(zaplacone),
+    telefon: telefon || '', nazwa: nazwa || '', klientId: klientId || '', krok: 'koszyk' };
+  zachowaj();
+  location.hash = '#miejsce';
 }
 
 /** Szkic „Na miejscu” dla ekranu „Nowe” (ile w koszyku). */

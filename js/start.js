@@ -53,6 +53,7 @@ function render() {
         <small>Elsterska albo Grażynka</small>
         ${w ? `<em>rozpoczęta: ${w} ${w === 1 ? 'pozycja' : 'pozycje'}</em>` : ''}</a>
     </div>
+    <div class="przyciski start-glos"><a class="przycisk drugorzedny" href="#glos">🎤 Na miejscu – głosowo <small>(eksperyment)</small></a></div>
   </section>`;
 }
 

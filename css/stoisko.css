@@ -832,3 +832,47 @@ a.dup-pasek { display: block; text-decoration: none; font-weight: 700; }
 .inw-spis tr.inw-ok td.inw-rozn { color: var(--na-ok); }
 .inw-pole-tab { width: 64px; text-align: center; font-size: 16px; font-weight: 700; padding: 4px; border: 1.5px solid var(--linia); border-radius: 8px; }
 .inw-spis td small { color: var(--szary); }
+
+/* Zamówienie głosowe (0.30.0) */
+.gl-beta { font-size: 12px; font-weight: 600; color: var(--szary); vertical-align: middle; }
+.gl-mowa { background: var(--papier); border: 1px solid var(--linia); border-radius: 16px; padding: 12px; margin-bottom: 12px; }
+.gl-mowa textarea { width: 100%; box-sizing: border-box; font-size: 17px; line-height: 1.4; border: 1.5px solid var(--linia); border-radius: 12px; padding: 10px; resize: vertical; min-height: 84px; }
+.gl-chwilowy { color: var(--szary); font-style: italic; margin: 6px 2px 0; }
+.gl-mowa-przyciski { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.gl-mikrofon { min-height: 56px; min-width: 140px; padding: 0 22px; border-radius: 28px; border: 0; font-size: 18px; font-weight: 800; background: var(--przycisk-glowny, var(--rzeka)); color: #fff; }
+.gl-mikrofon.slucha { background: #b3372c; animation: gl-puls 1.2s ease-in-out infinite; }
+@keyframes gl-puls { 0%, 100% { box-shadow: 0 0 0 0 rgba(179,55,44,.45); } 50% { box-shadow: 0 0 0 12px rgba(179,55,44,0); } }
+@media (prefers-reduced-motion: reduce) { .gl-mikrofon.slucha { animation: none; } }
+.gl-blokady { background: var(--tlo-blad); color: var(--na-blad); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+.gl-uwagi { background: var(--tlo-uwaga); color: var(--na-uwaga); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+.gl-blokady ul, .gl-uwagi ul { margin: 4px 0 0; padding-left: 18px; }
+.gl-uwagi ul { list-style: none; padding-left: 0; }
+.gl-pozycje { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.gl-poz { background: var(--papier); border: 1px solid var(--linia); border-radius: 14px; padding: 10px 12px; }
+.gl-poz.gl-brak { border: 2px solid var(--ramka-blad, #b3372c); }
+.gl-poz-gora { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.gl-poz-nazwa b { font-size: 17px; }
+.gl-poz-nazwa small { display: block; color: var(--szary); margin-top: 2px; }
+.gl-wariant { font-weight: 800; padding: 1px 8px; border-radius: 8px; background: var(--papier-2); }
+.gl-usun { border: 0; background: none; font-size: 18px; min-width: 40px; min-height: 40px; color: var(--szary); }
+.gl-chipy { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.gl-chip { min-height: 44px; padding: 4px 14px; border-radius: 22px; border: 1.5px solid var(--linia); background: var(--papier); font-size: 15px; font-weight: 700; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; }
+.gl-chip small { font-weight: 500; font-size: 11.5px; color: var(--szary); }
+.gl-chip[aria-pressed="true"], .gl-chip.wybrany { background: var(--atrament, #2b2b2b); color: #fff; border-color: transparent; }
+.gl-chip[aria-pressed="true"] small { color: #eee; }
+.gl-chip-brak { opacity: .65; }
+.gl-wymagane .gl-chip { border-color: var(--ramka-blad, #b3372c); }
+.gl-poz-dol { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+.gl-ilosc { display: inline-flex; align-items: center; gap: 10px; }
+.gl-ilosc b { font-size: 20px; min-width: 22px; text-align: center; }
+.gl-cena { text-align: right; font-size: 14px; }
+.gl-cena b { font-size: 17px; }
+.gl-sekcja { margin: 12px 0; }
+.gl-sekcja h2 { font-size: 16px; margin: 0 0 4px; }
+.gl-sekcja h2 small { font-weight: 500; color: var(--szary); }
+.gl-klient { margin: 6px 0; }
+.gl-zapis { display: grid; gap: 8px; margin-top: 10px; }
+.gl-zapis button[disabled] { opacity: .45; }
+.pr-glos-link { margin-left: 8px; font-weight: 700; white-space: nowrap; }
+.start-glos { margin-top: 12px; max-width: 520px; }
+.start-glos .przycisk { width: 100%; justify-content: center; }

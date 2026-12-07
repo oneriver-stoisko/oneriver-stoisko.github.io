@@ -17,6 +17,7 @@ import { ekran as ekranWysylek, ileDoWyslania } from './wysylki.js';
 import { ekran as ekranInstrukcji } from './instrukcje.js';
 import { ekran as ekranPotrzeb, ileNowychZapotrzebowan, ileDoSprawdzenia } from './potrzebuje.js';
 import { ekran as ekranMailingu } from './mailing.js';
+import { ekran as ekranGlosu } from './glos.js';
 import { ekran as ekranInwentaryzacji, ileInwentaryzacji } from './inwentaryzacja.js';
 import { ustawZnaczek, odswiezCichutko } from './powiadomienia.js';
 import { ileDoPotwierdzenia } from './lista.js';
@@ -25,6 +26,7 @@ import { ADRES_STOISKA, LICZENIE_U_GRAZYNKI } from './konfiguracja.js';
 const TRASY = {
   nowe: [ekranStart, 'nowe', 'Nowe zamówienie'],
   miejsce: [ekranProsty, 'nowe', 'Na miejscu'],
+  glos: [ekranGlosu, 'nowe', 'Zamówienie głosowe'],
   paczka: [ekranNowe, 'nowe', 'Wysyłka'],
   lista: [ekranListy, 'lista', 'Zamówienia'],
   edytuj: [ekranNowe, 'lista', 'Edycja zamówienia'],
