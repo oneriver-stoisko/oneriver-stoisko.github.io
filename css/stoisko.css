@@ -877,3 +877,14 @@ a.dup-pasek { display: block; text-decoration: none; font-weight: 700; }
 .start-glos { margin-top: 12px; max-width: 520px; }
 .start-glos .przycisk { width: 100%; justify-content: center; }
 .gl-cytat { font-style: italic; background: var(--papier-2); padding: 8px 10px; border-radius: 10px; }
+
+/* CSV dla kuriera – BL Paczka (0.31.0) */
+.okno:has(.kurier-okno) { width: min(760px, calc(100vw - 24px)); max-width: none; }
+.kurier-okno h3 { font-size: 15px; margin: 14px 0 6px; }
+.kurier-okno h3 small { font-weight: 500; color: var(--szary); }
+.kurier-pola { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 10px; }
+.kurier-pola .pole { margin: 0; min-width: 0; }
+.kurier-pola input, .kurier-pola select { width: 100%; box-sizing: border-box; }
+.kurier-chk { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.kurier-chk input { width: auto; }
+.kurier-adres { background: var(--papier-2); padding: 6px 10px; border-radius: 8px; }

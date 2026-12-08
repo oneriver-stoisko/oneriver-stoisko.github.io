@@ -6,6 +6,7 @@ import { $, $$, esc, kwotaTxt, iloscTxt, num, zaokr, liczba, liczbaNaTekst, data
 import { wczytaj, zamowienie, pozycjeZamowienia, klient, telefonE164, telefonCzytelny, opisCenKlienta, kwotyPodmiotow, kwotyPodmiotowZamowienia } from './dane.js';
 import { STATUSY, PLATNE_POZNIEJ, FORMY, ETYKIETY_STATUSOW, OSOBY_WYSYLKI, czyTransport, czyInPost, magazynZam, ZNACZKI_MAGAZYNOW } from './konfiguracja.js';
 import { eksportujEpp } from './eksport-epp.js';
+import { eksportKuriera } from './kurier-csv.js';
 import { ustawienia, wywolaj } from './api.js';
 import { trescWiadomosci, trescDlaWysylki, linkSms, linkWhatsApp, linkWhatsAppDoGrupy, otworzLink, platnosciZamowienia, linkSledzenia,
   linkEmail, tematWiadomosci, jezykZamowienia, euroTxt } from './wiadomosc.js';
@@ -190,6 +191,7 @@ function render(arg) {
           </form>
           ${!anulowane ? `<p class="podpowiedz">${z.epp_eksport ? `Plik EPP pobrany ${esc(dataKrotko(String(z.epp_eksport).slice(0, 10)))}.` : 'Paragon do Subiekta: pobierz plik EPP i wczytaj go w Subiekcie (Operacje → Odbierz z… → Plik EDI++).'}
             <button type="button" class="link" data-akcja="epp">${z.epp_eksport ? 'Pobierz ponownie' : 'Pobierz plik EPP'}</button></p>` : ''}
+          ${!anulowane && z.typ === 'wysylka' ? '<p class="podpowiedz">📦 Zamówienie kuriera: <button type="button" class="link" data-akcja="kurier-csv">Pobierz CSV dla BL Paczki</button></p>' : ''}
           <div class="przyciski">
             ${!anulowane ? `<a class="przycisk" href="#edytuj/${encodeURIComponent(z.id)}">Edytuj zamówienie</a>` : ''}
             ${z.status === STATUSY.czeka ? '<button type="button" data-akcja="oplacone">Oznacz jako opłacone</button>' : ''}
@@ -323,6 +325,10 @@ async function klik(e) {
       toast(/Nieznana akcja/.test(err.message) ? 'Monitoring wymaga nowej wersji skryptu w arkuszu (v10).' : 'Nie udało się sprawdzić: ' + err.message, 'blad', 8000);
       b.disabled = false;
     }
+    return;
+  }
+  if (akcja === 'kurier-csv') {
+    try { await eksportKuriera(z); } catch (err) { toast('Nie udało się utworzyć pliku: ' + err.message, 'blad', 7000); }
     return;
   }
   if (akcja === 'epp') {

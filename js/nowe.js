@@ -184,7 +184,7 @@ const transportDomyslny = () => {
 const pusty = () => ({
   tryb: 'nowe', edytowane: '', data: '', typ: 'miejsce', przewoznik: 'InPost', koszyk: [], klientId: '', telefon: '', nazwa: '', email: '', uwagi: '',
   szukaj: '', grupa: '', paczkomat: '', adres: '', nrPrzesylki: '', kodNadania: '', transportTxt: '', realizuje: '', magazyn: '',
-  waluta: 'PLN', eurTxt: '', jezyk: '', oplacaOdbiorca: false, pobranieTxt: '',
+  waluta: 'PLN', eurTxt: '', eurKorekta: 0, kursZam: '', jezyk: '', oplacaOdbiorca: false, pobranieTxt: '',
   platnosci: [{ k: uuid(), forma: 'Przelew', kwotaTxt: '', zaplacone: false }],
 });
 
@@ -253,7 +253,9 @@ async function pobierzKurs() {
   } catch { /* zostaje ostatni zapisany kurs */ } finally { kursPobierany = false; }
 }
 const kursEur = () => num(kursZapisany()?.kurs);
-const sumaEurWyliczona = () => (kursEur() > 0 ? Math.round(suma() / kursEur()) : NaN);
+// przy edycji zamówienia w euro: kurs z zamówienia, a ręczna poprawka euro (np. zaokrąglenie w dół) zostaje jako korekta
+const kursObliczen = () => (num(s.kursZam) > 0 ? num(s.kursZam) : kursEur());
+const sumaEurWyliczona = () => (kursObliczen() > 0 ? Math.round(suma() / kursObliczen()) + (num(s.eurKorekta) || 0) : NaN);
 function sumaEur() {
   const t = String(s.eurTxt || '').trim();
   return t ? zaokr(liczba(t)) : sumaEurWyliczona();
@@ -267,7 +269,7 @@ function htmlWaluty() {
       <button type="button" class="chip" data-akcja="waluta" data-v="EUR" aria-pressed="${eur}">EUR (€)</button>
     </div>
     ${eur ? `<div class="eur-panel">
-      <p class="podpowiedz">${k ? `Kurs NBP ${esc(String(k.kurs).replace('.', ','))} zł (tabela ${esc(k.tabela || '')} z ${esc(k.data || '')}).` : 'Pobieram kurs NBP…'}
+      <p class="podpowiedz">${num(s.kursZam) > 0 ? `Kurs z zamówienia ${esc(String(s.kursZam).replace('.', ','))} zł – suma w euro przelicza się po zmianie produktów i transportu.` : k ? `Kurs NBP ${esc(String(k.kurs).replace('.', ','))} zł (tabela ${esc(k.tabela || '')} z ${esc(k.data || '')}).` : 'Pobieram kurs NBP…'}
         ${ustawienia().platnosc.kontoEur || kwotyPlatnosci().every(p => p.forma === 'Gotówka') ? '' : '<b class="blad">Uzupełnij konto EUR (IBAN) w Ustawieniach.</b>'}</p>
       <p class="podpowiedz">${kwotyPlatnosci().some(p => p.forma === 'Gotówka') ? 'Gotówka w euro – w kasie zapisze się kwota w euro.' : 'Przelew na konto w euro (IBAN z Ustawień).'}</p>
       <label class="cena eur-kwota"><span>${kwotyPlatnosci().every(p => p.forma === 'Gotówka') ? 'Klient płaci gotówką w euro (zaokrąglone; możesz poprawić)' : 'Do zapłaty w euro (zaokrąglone; możesz poprawić)'}</span>
@@ -845,7 +847,7 @@ async function klik(e) {
     const j = $('#jezyk'); if (j) j.innerHTML = htmlJezyka();
   } else if (akcja === 'waluta') {
     s.waluta = b.dataset.v;
-    if (s.waluta === 'EUR') pobierzKurs(); else s.eurTxt = '';
+    if (s.waluta === 'EUR') pobierzKurs(); else { s.eurTxt = ''; s.eurKorekta = 0; }
     odswiezPlatnosci();
     const j = $('#jezyk'); if (j) j.innerHTML = htmlJezyka();
   } else if (akcja === 'jezyk') {
@@ -946,7 +948,9 @@ function zaladujDoEdycji(id) {
     paczkomat: !czyInPost(z.przewoznik) ? '' : paczkomat,
     adres: !czyInPost(z.przewoznik) ? String(z.adres_dostawy || '') : resztaAdresu.join(', '),
     oplacaOdbiorca: z.oplaca_odbiorca === 'tak', pobranieTxt: (() => { const p = platnosci.find(x => x.forma === POBRANIE); return p ? liczbaNaTekst(num(p.kwota)) : ''; })(),
-    waluta: z.waluta === 'EUR' ? 'EUR' : 'PLN', eurTxt: z.waluta === 'EUR' && z.suma_eur !== '' && z.suma_eur != null ? liczbaNaTekst(num(z.suma_eur)) : '', jezyk: z.jezyk || '', nrPrzesylki: z.nr_przesylki || '', kodNadania: z.kod_nadania || '', realizuje: z.realizuje || '', magazyn: z.magazyn ? symbolMagazynu(z.magazyn) : '', data: String(z.data || '').slice(0, 10),
+    // suma w euro liczy się od nowa po zmianie produktów / transportu (wcześniej zostawała stara – np. 0034-1226-T4)
+    waluta: z.waluta === 'EUR' ? 'EUR' : 'PLN', eurTxt: '', kursZam: z.waluta === 'EUR' && num(z.kurs) > 0 ? num(z.kurs) : '',
+    eurKorekta: z.waluta === 'EUR' && num(z.kurs) > 0 && z.suma_eur !== '' && z.suma_eur != null ? num(z.suma_eur) - Math.round(num(z.suma_brutto) / num(z.kurs)) : 0, jezyk: z.jezyk || '', nrPrzesylki: z.nr_przesylki || '', kodNadania: z.kod_nadania || '', realizuje: z.realizuje || '', magazyn: z.magazyn ? symbolMagazynu(z.magazyn) : '', data: String(z.data || '').slice(0, 10),
     platnosci: platnosci.map((p, i) => ({ k: uuid(), forma: p.forma, kwotaTxt: i === platnosci.length - 1 ? '' : liczbaNaTekst(num(p.kwota)), zaplacone: Boolean(p.zaplacone) })),
   };
   return true;
