@@ -5,7 +5,7 @@
 // Nadawca: osobno dla magazynu GR (Grażynka) i INC (Elsterska) – karta USTAWIENIA „nadawca:GR” / „nadawca:INC” (JSON), zapamiętywany po eksporcie.
 
 import { esc, num, toast, okno, dataLok } from './util.js';
-import { klient, pozycjeZamowienia, ustawienieTekst } from './dane.js';
+import { klient, pozycjeZamowienia, ustawienieTekst, wczytaj } from './dane.js';
 import { czyTransport, POBRANIE, magazynZam } from './konfiguracja.js';
 import * as sync from './sync.js';
 
@@ -24,10 +24,20 @@ const KARTONY = [
   { id: 'l', nazwa: 'Karton L 60×40×30', rodzaj: 'paczka', d: 60, s: 40, w: 30, kg: 5 },
 ];
 const KURIERZY = ['paczkomaty', 'inpost', 'pocztex', 'dpd', 'dhl', 'gls', 'ups', 'fedex', 'orlen', 'geis'];
+const NAZWY_KURIEROW = { paczkomaty: 'InPost Paczkomaty (paczkomaty)', inpost: 'InPost Kurier (inpost)', pocztex: 'Poczta Polska / Pocztex (pocztex)', dpd: 'DPD (dpd)',
+  dhl: 'DHL (dhl)', gls: 'GLS (gls)', ups: 'UPS (ups)', fedex: 'FedEx (fedex)', orlen: 'Orlen Paczka (orlen)', geis: 'Geis (geis)' };
 const NADANIE = [['odbior przez kuriera', 'kurier odbiera od nas'], ['dostarcze przesylke do punktu', 'zanosimy do punktu']];
 const DORECZENIE = [['kurier', 'do drzwi'], ['punkt odbioru', 'punkt odbioru / paczkomat']];
 const KLUCZ = 'or-stoisko-kurier-csv';
-const pamiec = () => { try { return JSON.parse(localStorage.getItem(KLUCZ)) || {}; } catch { return {}; } };
+// Ustawienia domyślne (ostatnio wpisane): karta USTAWIENIA „kurier:domyslne” (wspólne dla urządzeń) + kopia w telefonie.
+const pamiec = () => {
+  let lok = {}, wsp = {};
+  try { lok = JSON.parse(localStorage.getItem(KLUCZ)) || {}; } catch { /* brak */ }
+  try { wsp = JSON.parse(ustawienieTekst('kurier:domyslne') || '{}') || {}; } catch { /* brak */ }
+  return { ...lok, ...wsp };
+};
+/** Formularz zapisany przy tym zamówieniu (ZAMOWIENIA.kurier_csv) albo null. */
+const zapisanyDla = z => { try { const f = JSON.parse(z.kurier_csv || 'null'); return f && typeof f === 'object' ? f : null; } catch { return null; } };
 
 const KRAJE = { polska: 'PL', poland: 'PL', niemcy: 'DE', germany: 'DE', deutschland: 'DE', francja: 'FR', france: 'FR', hiszpania: 'ES', spain: 'ES', espana: 'ES',
   wlochy: 'IT', italy: 'IT', italia: 'IT', portugalia: 'PT', portugal: 'PT', holandia: 'NL', netherlands: 'NL', nederland: 'NL', belgia: 'BE', belgium: 'BE',
@@ -93,6 +103,10 @@ export function rozbijAdres(tekst, domyslnyKraj = '') {
 
 function kurierZ(z) {
   const t = norm(`${z.przewoznik || ''} ${z.dostawa || ''}`);
+  if (z.punkt_odbioru) {   // inny przewoźnik z punktem odbioru (DPD Pickup, DHL POP, Orlen…)
+    const k = ['dpd', 'dhl', 'gls', 'ups', 'fedex', 'orlen'].find(x => t.includes(x)) || (/poczt/.test(t) ? 'pocztex' : '');
+    return { kurier: k, doreczenie: 'punkt odbioru' };
+  }
   if (/paczkomat/.test(t) && !/international/.test(t)) return { kurier: 'paczkomaty', doreczenie: 'punkt odbioru' };
   if (/international/.test(t)) return { kurier: 'inpost', doreczenie: 'punkt odbioru' };
   if (/inpost/.test(t)) return { kurier: 'inpost', doreczenie: 'kurier' };
@@ -107,8 +121,20 @@ function nadawcaDla(mag) {
   return p || { nazwa: '', firma: 'ONE RIVER sp. z o.o.', ulica: '', nr: '', lokal: '', kod: '', miasto: 'Warszawa', email: 'info@oneriver.pl', telefon: '' };
 }
 
-/** Dane startowe formularza dla zamówienia. */
+const kluczPrzewoznika = z => `${z.przewoznik || z.dostawa || ''}${z.punkt_odbioru ? '|punkt' : ''}`;
+
+/** Dane startowe: to, co wpisano ostatnio przy tym zamówieniu, a jeśli nic – z zamówienia + ostatnio używane ustawienia. */
 function daneStartowe(z) {
+  const zap = zapisanyDla(z);
+  if (zap) {
+    const f = { ...daneDomyslne(z), ...zap, nadawca: { ...nadawcaDla(zap.mag || (magazynZam(z) === 'GR' ? 'GR' : 'INC')), ...(zap.nadawca || {}) } };
+    if (!f.data || f.data < dataLok()) f.data = nastepnyDzienRoboczy();     // data odbioru nie może być w przeszłości
+    return f;
+  }
+  return daneDomyslne(z);
+}
+
+function daneDomyslne(z) {
   const k = klient(z.klient_id);
   const strukt = z.adres_ulica || z.adres_kod || z.adres_miasto;
   const a = strukt ? { punkt: (KOD_PUNKTU.exec(String(z.adres_dostawy || '')) || [])[1] || '', nazwa: '', ...rozbijUlice(`${z.adres_ulica || ''} ${z.adres_nr || ''}`),
@@ -116,7 +142,10 @@ function daneStartowe(z) {
   if (strukt && z.adres_nr) { a.nr = z.adres_nr; a.ulica = z.adres_ulica || a.ulica; }
   const kur = kurierZ(z);
   const pam = pamiec();
-  const karton = KARTONY.find(x => x.id === pam.karton) || KARTONY[1];
+  const kluczP = kluczPrzewoznika(z);
+  const karton = pam.karton === '' ? null : (KARTONY.find(x => x.id === pam.karton) || KARTONY[1]);
+  const wym = karton ? { rodzaj: karton.rodzaj, d: karton.d, s: karton.s, w: karton.w, kg: pam.kg?.[karton.id] ?? karton.kg }
+    : { rodzaj: pam.rodzaj || 'paczka', d: pam.d || '', s: pam.s || '', w: pam.w || '', kg: pam.kg?.[''] ?? '' };
   const mag = magazynZam(z) === 'GR' ? 'GR' : 'INC';
   let platnosci = [];
   try { platnosci = JSON.parse(z.platnosci || '[]'); } catch { /* brak */ }
@@ -126,13 +155,13 @@ function daneStartowe(z) {
   if (!a.kraj) a.kraj = (/^([A-Z]{2})\d{5,}/.exec(a.punkt || '') || [])[1] || PREFIKSY.find(([p]) => tel.replace(/^00/, '+').startsWith(p))?.[1] || 'PL';
   if (a.kraj === 'PL' && /^\d{5}$/.test(a.kod)) a.kod = a.kod.slice(0, 2) + '-' + a.kod.slice(2);
   return {
-    mag, karton: karton.id, rodzaj: karton.rodzaj, d: karton.d, s: karton.s, w: karton.w, kg: pam.kg?.[karton.id] ?? karton.kg, ksztalt: 'standardowa',
-    zawartosc: pam.zawartosc || 'rękodzieło', nadanie: pam.nadanie?.[mag] || 'odbior przez kuriera', doreczenie: kur.doreczenie,
-    kurier: pam.kurier?.[`${z.przewoznik}|${z.dostawa}`] || kur.kurier,
+    mag, karton: karton ? karton.id : '', ...wym, ksztalt: pam.ksztalt || 'standardowa',
+    zawartosc: pam.zawartosc || 'rękodzieło', nadanie: pam.nadanie?.[mag] || 'odbior przez kuriera', doreczenie: pam.doreczenie?.[kluczP] || kur.doreczenie,
+    kurier: pam.kurier?.[kluczP] || kur.kurier,
     odbiorca: k?.nazwa || a.nazwa || '', firma: '', ulica: a.ulica, nr: a.nr, lokal: a.lokal, kraj: a.kraj || 'PL', kod: a.kod, miasto: a.miasto,
-    email: k?.email || '', telefon: (a.kraj || 'PL') === 'PL' ? tel.replace(/^(\+48|0048)/, '') : tel, punkt: a.punkt,
+    email: k?.email || '', telefon: (a.kraj || 'PL') === 'PL' ? tel.replace(/^(\+48|0048)/, '') : tel, punkt: z.punkt_odbioru || a.punkt,
     data: nastepnyDzienRoboczy(), od: pam.od || '09:00', do: pam.do || '16:00',
-    pobranie: pobranie > 0 ? String(pobranie) : '', ubezpieczenie: pobranie > 0 ? String(pobranie) : '', ostroznie: false, weekend: false,
+    pobranie: pobranie > 0 ? String(pobranie) : '', ubezpieczenie: pobranie > 0 ? String(pobranie) : '', ostroznie: Boolean(pam.ostroznie), weekend: Boolean(pam.weekend),
     nadawca: nadawcaDla(mag),
   };
 }
@@ -189,6 +218,12 @@ function htmlOkna(z, f, bl = []) {
       ${inp('kod', 'Kod pocztowy', f.kod)}${inp('miasto', 'Miasto', f.miasto)}${inp('kraj', 'Kraj (ISO, np. PL, DE)', f.kraj, 'maxlength="2"')}
       ${inp('email', 'E-mail', f.email, 'type="email"')}${inp('telefon', 'Telefon', f.telefon, 'type="tel"')}
     </div>
+    <div class="pola kurier-pola kurier-dostawa">
+      <label class="pole"><span class="etykieta">Przewoźnik (kurier w BL Paczce)</span><select name="kurier">${(KURIERZY.includes(f.kurier) || !f.kurier ? KURIERZY : [f.kurier, ...KURIERZY])
+        .map(k => `<option value="${esc(k)}"${k === f.kurier ? ' selected' : ''}>${esc(NAZWY_KURIEROW[k] || k)}</option>`).join('')}${f.kurier ? '' : '<option value="" selected>– wybierz –</option>'}</select></label>
+      <label class="pole"><span class="etykieta">Doręczenie</span><select name="doreczenie">${opcje(DORECZENIE, f.doreczenie)}</select></label>
+      ${inp('punkt', 'Punkt odbioru / paczkomat (kod)', f.punkt, 'autocapitalize="characters" placeholder="np. KUT053, FR034961"')}
+    </div>
     <h3>Przesyłka</h3>
     <div class="pola kurier-pola">
       <label class="pole"><span class="etykieta">Karton</span><select name="karton">${KARTONY.map(k => `<option value="${k.id}"${k.id === f.karton ? ' selected' : ''}>${esc(k.nazwa)}</option>`).join('')}<option value=""${!f.karton ? ' selected' : ''}>własne wymiary</option></select></label>
@@ -197,10 +232,6 @@ function htmlOkna(z, f, bl = []) {
       <label class="pole"><span class="etykieta">Rodzaj</span><select name="rodzaj">${opcje([['paczka', 'paczka'], ['koperta', 'koperta'], ['paleta', 'paleta']], f.rodzaj)}</select></label>
       <label class="pole"><span class="etykieta">Kształt</span><select name="ksztalt">${opcje([['standardowa', 'standardowa'], ['niestandardowa', 'niestandardowa']], f.ksztalt)}</select></label>
       ${inp('zawartosc', 'Zawartość', f.zawartosc)}
-      <label class="pole"><span class="etykieta">Kurier (BL Paczka)</span><input name="kurier" list="kurierzy-lista" value="${esc(f.kurier)}" autocomplete="off"></label>
-      <datalist id="kurierzy-lista">${KURIERZY.map(k => `<option value="${k}"></option>`).join('')}</datalist>
-      <label class="pole"><span class="etykieta">Doręczenie</span><select name="doreczenie">${opcje(DORECZENIE, f.doreczenie)}</select></label>
-      ${inp('punkt', 'Kod punktu / paczkomatu', f.punkt)}
       <label class="pole"><span class="etykieta">Nadanie</span><select name="nadanie">${opcje(NADANIE, f.nadanie)}</select></label>
       ${inp('data', 'Data odbioru', f.data, 'type="date"')}${inp('od', 'Odbiór od', f.od, 'type="time"')}${inp('do', 'Odbiór do', f.do, 'type="time"')}
       ${inp('pobranie', 'Pobranie zł', f.pobranie, 'inputmode="decimal" placeholder="—"')}${inp('ubezpieczenie', 'Ubezpieczenie zł', f.ubezpieczenie, 'inputmode="decimal" placeholder="—"')}
@@ -224,6 +255,7 @@ function zFormularza(f) {
   ['odbiorca', 'firma', 'ulica', 'nr', 'lokal', 'kod', 'miasto', 'email', 'telefon', 'd', 's', 'w', 'kg', 'rodzaj', 'ksztalt', 'zawartosc', 'kurier', 'doreczenie',
     'punkt', 'nadanie', 'data', 'od', 'do', 'pobranie', 'ubezpieczenie'].forEach(k => { nowy[k] = t(k); });
   nowy.kraj = t('kraj').toUpperCase();
+  nowy.punkt = t('punkt').toUpperCase();
   nowy.ostroznie = Boolean(v('ostroznie')?.checked); nowy.weekend = Boolean(v('weekend')?.checked);
   nowy.karton = kar;
   nowy.nadawca = Object.fromEntries(['nazwa', 'firma', 'ulica', 'nr', 'lokal', 'kod', 'miasto', 'email', 'telefon'].map(k => [k, t('n_' + k)]));
@@ -240,15 +272,40 @@ if (typeof document !== 'undefined') document.addEventListener('change', e => {
   ust('d', k.d); ust('s', k.s); ust('w', k.w); ust('kg', pamiec().kg?.[k.id] ?? k.kg); ust('rodzaj', k.rodzaj);
 });
 
+/** Zapis wpisanych wartości: przy zamówieniu (ZAMOWIENIA.kurier_csv) i jako domyślne na następne razy (USTAWIENIA „kurier:domyslne”). */
+async function zapamietaj(z, f) {
+  const p = pamiec();
+  const kluczP = kluczPrzewoznika(z);
+  Object.assign(p, { karton: f.karton, zawartosc: f.zawartosc, od: f.od, do: f.do, ksztalt: f.ksztalt, ostroznie: f.ostroznie, weekend: f.weekend });
+  if (!f.karton) Object.assign(p, { rodzaj: f.rodzaj, d: f.d, s: f.s, w: f.w });
+  p.kg = { ...(p.kg || {}), [f.karton]: f.kg };
+  p.kurier = { ...(p.kurier || {}), [kluczP]: f.kurier };
+  p.doreczenie = { ...(p.doreczenie || {}), [kluczP]: f.doreczenie };
+  p.nadanie = { ...(p.nadanie || {}), [f.mag]: f.nadanie };
+  p.nadawcy = { ...(p.nadawcy || {}), [f.mag]: f.nadawca };
+  try { localStorage.setItem(KLUCZ, JSON.stringify(p)); } catch { /* bez znaczenia */ }
+  const { nadawcy, ...wspolne } = p;
+  const wiersze = [{ id: 'kurier:domyslne', tresc: JSON.stringify(wspolne), opis: 'CSV BL Paczka – ostatnio używane ustawienia (karton, waga, kurier, nadanie)' }];
+  if (JSON.stringify(f.nadawca) !== ustawienieTekst('nadawca:' + f.mag)) {
+    wiersze.push({ id: 'nadawca:' + f.mag, tresc: JSON.stringify(f.nadawca), opis: `Nadawca przesyłek (CSV BL Paczka) – magazyn ${f.mag}` });
+  }
+  const { nadawca, ...bezNadawcy } = f;   // nadawca jest wspólny dla magazynu – przy zamówieniu tylko jego dane przesyłki
+  try {
+    await sync.zapisz([{ karta: 'USTAWIENIA', wiersze }, { karta: 'ZAMOWIENIA', wiersze: [{ ...z, kurier_csv: JSON.stringify({ ...bezNadawcy, nadawca }) }] }]);
+    await wczytaj();
+  } catch { /* zostaje w kolejce */ }
+}
+
 /** Okno eksportu dla jednego zamówienia wysyłkowego → plik CSV dla BL Paczki. */
 export async function eksportKuriera(z) {
   let f = daneStartowe(z);
   let bl = [];
   for (;;) {
     const odp = await okno('CSV dla kuriera (BL Paczka)', htmlOkna(z, f, bl),
-      [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Pobierz CSV', wartosc: true, klasa: 'glowny' }]);
+      [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Zapisz bez pobierania', wartosc: 'zapisz', klasa: 'drugorzedny' }, { etykieta: 'Pobierz CSV', wartosc: true, klasa: 'glowny' }]);
     if (!odp) return false;
     f = zFormularza(f);
+    if (odp === 'zapisz') { await zapamietaj(z, f); toast('Zapisane – następnym razem te wartości będą wpisane.', 'ok'); return false; }
     bl = braki(f);
     if (bl.length) {
       const dalej = await okno('Brakuje danych', `<p>BL Paczka może odrzucić przesyłkę. Brakuje: <b>${bl.map(esc).join(', ')}</b>.</p>`,
@@ -256,18 +313,7 @@ export async function eksportKuriera(z) {
       if (!dalej) continue;
     }
     pobierz(`bl-paczka-${z.id}.csv`, trescCsv([wierszCsv(f)]));
-    // zapamiętanie: karton, waga kartonu, zawartość, kurier dla przewoźnika, nadanie i nadawca dla magazynu
-    const p = pamiec();
-    p.karton = f.karton; p.zawartosc = f.zawartosc; p.od = f.od; p.do = f.do;
-    if (f.karton) p.kg = { ...(p.kg || {}), [f.karton]: f.kg };
-    p.kurier = { ...(p.kurier || {}), [`${z.przewoznik}|${z.dostawa}`]: f.kurier };
-    p.nadanie = { ...(p.nadanie || {}), [f.mag]: f.nadanie };
-    p.nadawcy = { ...(p.nadawcy || {}), [f.mag]: f.nadawca };
-    try { localStorage.setItem(KLUCZ, JSON.stringify(p)); } catch { /* bez znaczenia */ }
-    const nadawcaTxt = JSON.stringify(f.nadawca);
-    if (nadawcaTxt !== ustawienieTekst('nadawca:' + f.mag)) {
-      sync.zapisz([{ karta: 'USTAWIENIA', wiersze: [{ id: 'nadawca:' + f.mag, tresc: nadawcaTxt, opis: `Nadawca przesyłek (CSV BL Paczka) – magazyn ${f.mag}` }] }]).catch(() => {});
-    }
+    await zapamietaj(z, f);
     toast(`Pobrano bl-paczka-${z.id}.csv – zaimportuj go w BL Paczce.`, 'ok', 6000);
     return true;
   }

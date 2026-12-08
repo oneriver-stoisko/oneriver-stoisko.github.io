@@ -9,7 +9,7 @@ import { htmlPodpowiedzi } from './podpowiedzi.js';
 import { dane, wczytaj, szukajProduktow, klientPoNazwie, kluczNazwy, nastepnyNumer, krotkiNumer, zapamietajNumer, klientPoTelefonie, telefonE164, klient as klientId,
   produktSymbolu, cenaKlienta, opisCenKlienta, zamowienie, pozycjeZamowienia, ustawienieTekst, podmiotPozycji, kwotyPodmiotow, doZaplatyPodmiotow, kontoOfi } from './dane.js';
 import { ustawienia, gotowe, wywolaj } from './api.js';
-import { FORMY, POBRANIE, STATUSY, OSOBY_WYSYLKI, SYMBOL_TRANSPORTU, TRANSPORT_DOMYSLNY, czyTransport, symbolMagazynu, MAGAZYNY, PRZEWOZNICY, MIEDZYNARODOWY, czyInPost } from './konfiguracja.js';
+import { FORMY, POBRANIE, STATUSY, OSOBY_WYSYLKI, SYMBOL_TRANSPORTU, TRANSPORT_DOMYSLNY, czyTransport, symbolMagazynu, MAGAZYNY, PRZEWOZNICY, PRZEWOZNICY_INNI, MIEDZYNARODOWY, czyInPost } from './konfiguracja.js';
 import { rozpoznaj, wariantyPaczkomatu } from './inpost.js';
 import * as sync from './sync.js';
 import { linkPlatnosci } from './wiadomosc.js';
@@ -182,7 +182,7 @@ const transportDomyslny = () => {
   return t !== '' && isFinite(liczba(t)) ? liczbaNaTekst(liczba(t)) : liczbaNaTekst(TRANSPORT_DOMYSLNY);
 };
 const pusty = () => ({
-  tryb: 'nowe', edytowane: '', data: '', typ: 'miejsce', przewoznik: 'InPost', koszyk: [], klientId: '', telefon: '', nazwa: '', email: '', uwagi: '',
+  tryb: 'nowe', edytowane: '', data: '', typ: 'miejsce', przewoznik: 'InPost', punkt: '', koszyk: [], klientId: '', telefon: '', nazwa: '', email: '', uwagi: '',
   szukaj: '', grupa: '', paczkomat: '', adres: '', nrPrzesylki: '', kodNadania: '', transportTxt: '', realizuje: '', magazyn: '',
   waluta: 'PLN', eurTxt: '', eurKorekta: 0, kursZam: '', jezyk: '', oplacaOdbiorca: false, pobranieTxt: '',
   platnosci: [{ k: uuid(), forma: 'Przelew', kwotaTxt: '', zaplacone: false }],
@@ -379,7 +379,8 @@ function htmlWysylki() {
   if (s.typ !== 'wysylka') return '';
   const t = kosztTransportu();
   const pp = !czyInPost(s.przewoznik);
-  const chipyPrzewoznika = `<div class="chipy male przewoznik">${PRZEWOZNICY.map(([w, e]) => `<button type="button" class="chip" data-akcja="przewoznik" data-v="${esc(w)}" aria-pressed="${s.przewoznik === w}">${esc(e)}</button>`).join('')}</div>`;
+  const wybranyChip = czyInPost(s.przewoznik) || s.przewoznik === 'Poczta Polska' ? s.przewoznik : 'Inny';
+  const chipyPrzewoznika = `<div class="chipy male przewoznik">${PRZEWOZNICY.map(([w, e]) => `<button type="button" class="chip" data-akcja="przewoznik" data-v="${esc(w)}" aria-pressed="${wybranyChip === w}">${esc(e)}</button>`).join('')}</div>`;
   if (pp) {
     return `<article class="panel wysylka-panel">
     <header><h2>Wysyłka – ${esc(s.przewoznik)}</h2></header>
@@ -392,6 +393,12 @@ function htmlWysylki() {
       <button type="button" class="link" data-akcja="wyczysc-wysylke">Wyczyść dane wysyłki i klienta</button></p>
     <label class="pole"><span class="etykieta">Adres dostawy (z krajem)</span>
       <textarea data-pole="adres" rows="3" autocomplete="off" placeholder="ulica i numer, kod, miejscowość, kraj">${esc(s.adres)}</textarea></label>
+    <div class="dwa-pola">
+      <label class="pole"><span class="etykieta">Przewoźnik</span>
+        <select data-pole="przewoznikInny">${PRZEWOZNICY_INNI.map(([w, e]) => `<option value="${esc(w)}"${s.przewoznik === w ? ' selected' : ''}>${esc(e)}</option>`).join('')}</select></label>
+      <label class="pole"><span class="etykieta">Punkt odbioru (kod, jeśli do punktu)</span>
+        <input data-pole="punkt" autocomplete="off" autocapitalize="characters" value="${esc(s.punkt)}" placeholder="np. PL12345, DE0123"></label>
+    </div>
     <label class="pole"><span class="etykieta">Numer nadania / przesyłki</span>
       <input data-pole="nrPrzesylki" autocomplete="off" autocapitalize="characters" value="${esc(s.nrPrzesylki)}" placeholder="np. RR123456789PL, PX1234567890"></label>
     ${s.przewoznik === 'Poczta Polska' ? `<label class="przelacznik"><input type="checkbox" data-pole="oplacaOdbiorca" ${s.oplacaOdbiorca ? 'checked' : ''}> Przesyłkę opłaca odbiorca (płaci przy odbiorze – bez transportu na paragonie)</label>` : ''}
@@ -720,6 +727,7 @@ function wejscie(e) {
     }
   } else if (['email', 'uwagi', 'adres', 'nrPrzesylki', 'kodNadania'].includes(pole)) s[pole] = v;
   else if (pole === 'paczkomat') s.paczkomat = v.toUpperCase();
+  else if (pole === 'punkt') s.punkt = v.toUpperCase().trim();
   else if (pole === 'pobranie') s.pobranieTxt = v;
   else if (pole === 'oplacaOdbiorca') { s.oplacaOdbiorca = e.target.checked; zachowaj(); render(); return; }
   else if (pole === 'transport') { s.transportTxt = v; $('#suma').textContent = kwotaTxt(suma()); $('#suma-opis').textContent = opisSumy(); odswiezPasek(); odswiezPlatnosci(); }
@@ -754,6 +762,7 @@ function zmiana(e) {
     return;
   }
   if (pole === 'zaplacone') { wejscie(e); return; }
+  if (pole === 'przewoznikInny') { s.przewoznik = e.target.value; zachowaj(); odswiezWysylke(); return; }
   if (pole !== 'cena') return;
   const [li, p] = pozycjaZ(e.target);
   if (!p || !/%/.test(p.cenaTxt || '')) return;
@@ -841,7 +850,8 @@ async function klik(e) {
     odswiezSume();
     odswiezMagazyn();
   } else if (akcja === 'przewoznik') {
-    s.przewoznik = b.dataset.v;
+    // „Inny przewoźnik”: zostaje wybrany wcześniej z listy (DPD, DHL…), inaczej „Inny”
+    s.przewoznik = b.dataset.v === 'Inny' && !czyInPost(s.przewoznik) && s.przewoznik !== 'Poczta Polska' ? s.przewoznik : b.dataset.v;
     if (s.przewoznik === MIEDZYNARODOWY && s.waluta !== 'EUR') { s.waluta = 'EUR'; pobierzKurs(); odswiezPlatnosci(); }
     zachowaj(); odswiezWysylke();
     const j = $('#jezyk'); if (j) j.innerHTML = htmlJezyka();
@@ -945,7 +955,7 @@ function zaladujDoEdycji(id) {
     transPosId: trans?.id || '', transportTxt: trans ? liczbaNaTekst(num(trans.cena)) : (num(z.koszt_dostawy) ? liczbaNaTekst(num(z.koszt_dostawy)) : ''),
     klientId: k ? String(k.id) : '', telefon: k?.telefon || '', nazwa: k?.nazwa || '', email: k?.email || '', uwagi: z.uwagi || '',
     przewoznik: z.przewoznik || (/poczta/i.test(z.dostawa || '') ? 'Poczta Polska' : 'InPost'),
-    paczkomat: !czyInPost(z.przewoznik) ? '' : paczkomat,
+    paczkomat: !czyInPost(z.przewoznik) ? '' : paczkomat, punkt: z.punkt_odbioru || '',
     adres: !czyInPost(z.przewoznik) ? String(z.adres_dostawy || '') : resztaAdresu.join(', '),
     oplacaOdbiorca: z.oplaca_odbiorca === 'tak', pobranieTxt: (() => { const p = platnosci.find(x => x.forma === POBRANIE); return p ? liczbaNaTekst(num(p.kwota)) : ''; })(),
     // suma w euro liczy się od nowa po zmianie produktów / transportu (wcześniej zostawała stara – np. 0034-1226-T4)
@@ -1069,8 +1079,9 @@ async function zapiszStan() {
       platnosci: JSON.stringify(kw.map(p => ({ forma: p.forma, kwota: p.kwota, zaplacone: ZAPLACONE_ZAWSZE.has(p.forma) || Boolean(p.zaplacone) }))),
       kw_gotowka: sumaFormy('Gotówka'), kw_blik: sumaFormy('BLIK'), kw_przelew: zaokr(sumaFormy('Przelew') + sumaFormy(POBRANIE)), kw_karta: sumaFormy('Karta'), kw_revolut: sumaFormy('Revolut'),
       zaplacono: zapl, suma_brutto: razem, wartosc_produktow: sumaProduktow(),
-      dostawa_id: '', dostawa: wysylka ? (!czyInPost(s.przewoznik) ? s.przewoznik : (s.paczkomat.trim() ? 'Paczkomat ' : 'Kurier ') + (s.przewoznik || 'InPost')) : '',
+      dostawa_id: '', dostawa: wysylka ? (!czyInPost(s.przewoznik) ? s.przewoznik + (s.punkt.trim() ? ' – punkt odbioru' : '') : (s.paczkomat.trim() ? 'Paczkomat ' : 'Kurier ') + (s.przewoznik || 'InPost')) : '',
       przewoznik: wysylka ? s.przewoznik : '', oplaca_odbiorca: odbiorcaPlaci() ? 'tak' : '',
+      punkt_odbioru: wysylka && !czyInPost(s.przewoznik) ? s.punkt.trim() : '',
       koszt_dostawy: wysylka ? transport : 0,
       adres_dostawy: wysylka ? (!czyInPost(s.przewoznik) ? s.adres.trim() : [s.paczkomat.trim(), s.adres.trim()].filter(Boolean).join(', ')) : '',
       waluta: s.waluta === 'EUR' ? 'EUR' : '', kurs: s.waluta === 'EUR' ? (stare?.waluta === 'EUR' && stare.kurs ? stare.kurs : kursEur() || '') : '', suma_eur: s.waluta === 'EUR' ? sumaEur() : '',

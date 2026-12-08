@@ -1,7 +1,7 @@
 // Stałe aplikacji stoiska. Dane do płatności są domyślne dla wszystkich urządzeń;
 // na danym urządzeniu można je zmienić w Ustawieniach.
 
-export const WERSJA = '0.31.0';
+export const WERSJA = '0.32.0';
 // Zakładka „Liczenie” u Grażynki (inwentaryzacja w telefonie). Na razie wyłączona: Grażynka liczy na kartce, Darius wpisuje w Sklep → Inwentaryzacja.
 export const LICZENIE_U_GRAZYNKI = false;
 
@@ -112,12 +112,24 @@ export const PRZEWOZNICY = [['InPost', 'InPost'], ['InPost International', 'InPo
 export const MIEDZYNARODOWY = 'InPost International';
 /** InPost krajowy i InPost International: paczkomat/punkt, zrzuty z InPost Mobile, numer 24 cyfry, monitoring statusów. */
 export const czyInPost = p => !p || p === 'InPost' || p === MIEDZYNARODOWY;
+// „Inny przewoźnik” – lista pod adresem (wartość trafia do ZAMOWIENIA.przewoznik); „Inny” = link uniwersalny (parcelsapp).
+export const PRZEWOZNICY_INNI = [['Poczta Polska', 'Poczta Polska'], ['DPD', 'DPD'], ['DHL', 'DHL'], ['GLS', 'GLS'], ['UPS', 'UPS'], ['FedEx', 'FedEx'],
+  ['Orlen Paczka', 'Orlen Paczka'], ['Inny', 'Inny przewoźnik']];
 export const linkSledzeniaPrzewoznika = (przewoznik, nr) => {
   const n = encodeURIComponent(String(nr || '').replace(/\s+/g, ''));
   if (!n) return '';
-  if (przewoznik === 'Poczta Polska') return `https://emonitoring.poczta-polska.pl/?numer=${n}`;
-  if (!czyInPost(przewoznik)) return '';
-  return `https://inpost.pl/sledzenie-przesylek?number=${n.replace(/\D/g, '')}`;
+  switch (przewoznik) {
+    case 'Poczta Polska': return `https://emonitoring.poczta-polska.pl/?numer=${n}`;
+    case 'DPD': return `https://tracktrace.dpd.com.pl/parcelDetails?typ=1&p1=${n}`;
+    case 'DHL': return `https://www.dhl.com/pl-pl/home/sledzenie.html?tracking-id=${n}`;
+    case 'GLS': return `https://gls-group.com/PL/pl/sledzenie-paczek?match=${n}`;
+    case 'UPS': return `https://www.ups.com/track?loc=pl_PL&tracknum=${n}`;
+    case 'FedEx': return `https://www.fedex.com/fedextrack/?trknbr=${n}`;
+    case 'Orlen Paczka': return `https://www.orlenpaczka.pl/sledz-paczke/?numer=${n}`;
+    default:
+      if (czyInPost(przewoznik)) return `https://inpost.pl/sledzenie-przesylek?number=${n.replace(/\D/g, '')}`;
+      return `https://parcelsapp.com/pl/tracking/${n}`;          // inny przewoźnik – wyszukiwarka wielu firm kurierskich
+  }
 };
 
 export const ETYKIETY_STATUSOW = { nowe: 'do potwierdzenia' };
