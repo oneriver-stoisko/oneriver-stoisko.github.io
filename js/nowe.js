@@ -11,6 +11,7 @@ import { dane, wczytaj, szukajProduktow, klientPoNazwie, kluczNazwy, nastepnyNum
 import { ustawienia, gotowe, wywolaj } from './api.js';
 import { FORMY, POBRANIE, STATUSY, OSOBY_WYSYLKI, SYMBOL_TRANSPORTU, TRANSPORT_DOMYSLNY, czyTransport, symbolMagazynu, MAGAZYNY, PRZEWOZNICY, PRZEWOZNICY_INNI, MIEDZYNARODOWY, czyInPost } from './konfiguracja.js';
 import { rozpoznaj, wariantyPaczkomatu } from './inpost.js';
+import { eksportKuriera, adresTekstem, przewoznikZKuriera } from './kurier-csv.js';
 import * as sync from './sync.js';
 import { linkPlatnosci } from './wiadomosc.js';
 import { linkRevolut, GRUPY_SPOZA, grupaSpoza, symbolSpoza, grupaSymbolu } from './konfiguracja.js';
@@ -182,7 +183,7 @@ const transportDomyslny = () => {
   return t !== '' && isFinite(liczba(t)) ? liczbaNaTekst(liczba(t)) : liczbaNaTekst(TRANSPORT_DOMYSLNY);
 };
 const pusty = () => ({
-  tryb: 'nowe', edytowane: '', data: '', typ: 'miejsce', przewoznik: 'InPost', punkt: '', koszyk: [], klientId: '', telefon: '', nazwa: '', email: '', uwagi: '',
+  tryb: 'nowe', edytowane: '', data: '', typ: 'miejsce', przewoznik: 'InPost', punkt: '', kurierCsv: '', koszyk: [], klientId: '', telefon: '', nazwa: '', email: '', uwagi: '',
   szukaj: '', grupa: '', paczkomat: '', adres: '', nrPrzesylki: '', kodNadania: '', transportTxt: '', realizuje: '', magazyn: '',
   waluta: 'PLN', eurTxt: '', eurKorekta: 0, kursZam: '', jezyk: '', oplacaOdbiorca: false, pobranieTxt: '',
   platnosci: [{ k: uuid(), forma: 'Przelew', kwotaTxt: '', zaplacone: false }],
@@ -389,6 +390,7 @@ function htmlWysylki() {
       <input type="file" accept="image/*" multiple data-pole="zrzuty" hidden>
       <span id="ocr-opis">${ocrTrwa ? 'Odczytuję…' : 'Wczytaj zrzut z e-nadawcy (Poczta Polska)'}</span>
     </label>` : ''}
+    <button type="button" class="przycisk szeroki drugorzedny" data-akcja="bl-paczka">📦 Wpisz dane przesyłki przez BL Paczkę (uzupełni adres i pobierze CSV)</button>
     <p class="podpowiedz">${s.przewoznik === 'Poczta Polska' ? 'Nadaj przesyłkę w e-nadawcy, zrób zrzut ekranu formularza przesyłki (adresat + numer nadania) i wczytaj go – odbiorca, adres, telefon, e-mail i numer nadania wpiszą się same. Sprawdź je przed zapisem.' : 'Wpisz adres i numer przesyłki od przewoźnika.'}
       <button type="button" class="link" data-akcja="wyczysc-wysylke">Wyczyść dane wysyłki i klienta</button></p>
     <label class="pole"><span class="etykieta">Adres dostawy (z krajem)</span>
@@ -461,6 +463,35 @@ function htmlPlatnosci() {
 }
 
 /** Magazyn zamówienia: wybrany ręcznie → przy wysyłce wg osoby wysyłającej (Grażynka = GR, Olek = INC) → Elsterska (INC). */
+/** „Inny przewoźnik”: okno BL Paczki dla niezapisanego zamówienia → adres, punkt, przewoźnik i klient wracają do formularza (+ plik CSV). */
+async function blPaczka() {
+  const pobranie = s.platnosci.filter(p => p.forma === POBRANIE).reduce((a, p) => a + (isFinite(liczba(p.kwotaTxt)) && String(p.kwotaTxt).trim() ? liczba(p.kwotaTxt) : suma()), 0);
+  const szkic = { _szkic: true, id: s.edytowane || '', klient_id: s.klientId, _klient: { nazwa: s.nazwa, telefon: s.telefon, email: s.email },
+    adres_dostawy: s.adres, przewoznik: s.przewoznik, dostawa: s.przewoznik, punkt_odbioru: s.punkt, magazyn: magazynZamowienia(), kurier_csv: s.kurierCsv,
+    platnosci: JSON.stringify(pobranie > 0 ? [{ forma: POBRANIE, kwota: pobranie }] : []),
+    _pozycje: s.koszyk.map(p => ({ symbol: p.symbol, nazwa: p.nazwa, ilosc: p.iloscTxt })) };
+  let f;
+  try { f = await eksportKuriera(szkic); } catch (err) { toast('Nie udało się: ' + err.message, 'blad', 7000); return; }
+  if (!f || typeof f !== 'object') return;
+  s.kurierCsv = JSON.stringify(f);
+  s.adres = adresTekstem(f);
+  const przew = przewoznikZKuriera(f.kurier, f.kraj);
+  s.przewoznik = przew;
+  if (czyInPost(przew)) { s.paczkomat = f.doreczenie === 'punkt odbioru' ? f.punkt : ''; s.punkt = ''; }
+  else s.punkt = f.doreczenie === 'punkt odbioru' ? f.punkt : '';
+  if (przew === MIEDZYNARODOWY && s.waluta !== 'EUR') { s.waluta = 'EUR'; pobierzKurs(); }
+  if (f.odbiorca && !s.nazwa) s.nazwa = f.odbiorca;
+  if (f.telefon && !s.telefon) s.telefon = telefonE164(f.telefon) || f.telefon;
+  if (f.email && !s.email) s.email = f.email;
+  if (!s.klientId && s.telefon) { const k = klientPoTelefonie(s.telefon); if (k) ustawKlienta(k); }
+  zachowaj();
+  odswiezWysylke();
+  [['nazwa-klienta', s.nazwa], ['telefon', s.telefon], ['email', s.email]].forEach(([pole, v]) => { const el = $(`[data-pole="${pole}"]`); if (el) el.value = v; });
+  const oc = $('#opis-klienta'); if (oc) oc.textContent = opisKlienta();
+  odswiezPlatnosci();
+  toast('Adres, przewoźnik i punkt wpisane do zamówienia – sprawdź i zapisz zamówienie.', 'ok', 6000);
+}
+
 function magazynZamowienia() {
   if (s.magazyn && !(s.typ === 'wysylka' && s.magazyn === 'ONE')) return s.magazyn;
   if (s.typ === 'wysylka' && s.realizuje) return s.realizuje === 'Grażynka' ? 'GR' : 'INC';
@@ -855,6 +886,8 @@ async function klik(e) {
     if (s.przewoznik === MIEDZYNARODOWY && s.waluta !== 'EUR') { s.waluta = 'EUR'; pobierzKurs(); odswiezPlatnosci(); }
     zachowaj(); odswiezWysylke();
     const j = $('#jezyk'); if (j) j.innerHTML = htmlJezyka();
+  } else if (akcja === 'bl-paczka') {
+    blPaczka();
   } else if (akcja === 'waluta') {
     s.waluta = b.dataset.v;
     if (s.waluta === 'EUR') pobierzKurs(); else { s.eurTxt = ''; s.eurKorekta = 0; }
@@ -955,7 +988,7 @@ function zaladujDoEdycji(id) {
     transPosId: trans?.id || '', transportTxt: trans ? liczbaNaTekst(num(trans.cena)) : (num(z.koszt_dostawy) ? liczbaNaTekst(num(z.koszt_dostawy)) : ''),
     klientId: k ? String(k.id) : '', telefon: k?.telefon || '', nazwa: k?.nazwa || '', email: k?.email || '', uwagi: z.uwagi || '',
     przewoznik: z.przewoznik || (/poczta/i.test(z.dostawa || '') ? 'Poczta Polska' : 'InPost'),
-    paczkomat: !czyInPost(z.przewoznik) ? '' : paczkomat, punkt: z.punkt_odbioru || '',
+    paczkomat: !czyInPost(z.przewoznik) ? '' : paczkomat, punkt: z.punkt_odbioru || '', kurierCsv: z.kurier_csv || '',
     adres: !czyInPost(z.przewoznik) ? String(z.adres_dostawy || '') : resztaAdresu.join(', '),
     oplacaOdbiorca: z.oplaca_odbiorca === 'tak', pobranieTxt: (() => { const p = platnosci.find(x => x.forma === POBRANIE); return p ? liczbaNaTekst(num(p.kwota)) : ''; })(),
     // suma w euro liczy się od nowa po zmianie produktów / transportu (wcześniej zostawała stara – np. 0034-1226-T4)
@@ -1082,6 +1115,7 @@ async function zapiszStan() {
       dostawa_id: '', dostawa: wysylka ? (!czyInPost(s.przewoznik) ? s.przewoznik + (s.punkt.trim() ? ' – punkt odbioru' : '') : (s.paczkomat.trim() ? 'Paczkomat ' : 'Kurier ') + (s.przewoznik || 'InPost')) : '',
       przewoznik: wysylka ? s.przewoznik : '', oplaca_odbiorca: odbiorcaPlaci() ? 'tak' : '',
       punkt_odbioru: wysylka && !czyInPost(s.przewoznik) ? s.punkt.trim() : '',
+      kurier_csv: wysylka ? (s.kurierCsv || (stare ? stare.kurier_csv || '' : '')) : '',
       koszt_dostawy: wysylka ? transport : 0,
       adres_dostawy: wysylka ? (!czyInPost(s.przewoznik) ? s.adres.trim() : [s.paczkomat.trim(), s.adres.trim()].filter(Boolean).join(', ')) : '',
       waluta: s.waluta === 'EUR' ? 'EUR' : '', kurs: s.waluta === 'EUR' ? (stare?.waluta === 'EUR' && stare.kurs ? stare.kurs : kursEur() || '') : '', suma_eur: s.waluta === 'EUR' ? sumaEur() : '',

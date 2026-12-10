@@ -135,7 +135,7 @@ function daneStartowe(z) {
 }
 
 function daneDomyslne(z) {
-  const k = klient(z.klient_id);
+  const k = z._klient || klient(z.klient_id);   // szkic zamówienia (przed zapisem): dane klienta z formularza
   const strukt = z.adres_ulica || z.adres_kod || z.adres_miasto;
   const a = strukt ? { punkt: (KOD_PUNKTU.exec(String(z.adres_dostawy || '')) || [])[1] || '', nazwa: '', ...rozbijUlice(`${z.adres_ulica || ''} ${z.adres_nr || ''}`),
     lokal: z.adres_lokal || '', kod: z.adres_kod || '', miasto: z.adres_miasto || '', kraj: z.kraj || '' } : rozbijAdres(z.adres_dostawy, z.kraj || '');
@@ -206,10 +206,10 @@ const inp = (nazwa, etyk, v, extra = '') => `<label class="pole"><span class="et
 
 function htmlOkna(z, f, bl = []) {
   const n = f.nadawca;
-  const prod = pozycjeZamowienia(z.id).filter(p => !czyTransport(p.symbol) && !String(p.status || '').startsWith('usuni'));
+  const prod = (z._pozycje || pozycjeZamowienia(z.id)).filter(p => !czyTransport(p.symbol) && !String(p.status || '').startsWith('usuni'));
   return `<div class="kurier-okno">
     ${bl.length ? `<p class="blad" role="alert"><b>Uzupełnij:</b> ${bl.map(esc).join(', ')}.</p>` : ''}
-    <p class="podpowiedz">${esc(z.id)} · ${esc(z.dostawa || z.przewoznik || 'wysyłka')} · ${prod.map(p => `${esc(p.nazwa)} ×${esc(String(p.ilosc))}`).join(', ')}</p>
+    <p class="podpowiedz">${esc(z._szkic ? 'nowe zamówienie (jeszcze niezapisane)' : z.id)} · ${esc(z.dostawa || z.przewoznik || 'wysyłka')} · ${prod.map(p => `${esc(p.nazwa)} ×${esc(String(p.ilosc))}`).join(', ')}</p>
     ${z.adres_dostawy ? `<p class="podpowiedz kurier-adres">Adres z zamówienia: ${esc(z.adres_dostawy).replace(/\n/g, '<br>')}</p>` : ''}
     <h3>Odbiorca</h3>
     <div class="pola kurier-pola">
@@ -255,6 +255,7 @@ function zFormularza(f) {
   ['odbiorca', 'firma', 'ulica', 'nr', 'lokal', 'kod', 'miasto', 'email', 'telefon', 'd', 's', 'w', 'kg', 'rodzaj', 'ksztalt', 'zawartosc', 'kurier', 'doreczenie',
     'punkt', 'nadanie', 'data', 'od', 'do', 'pobranie', 'ubezpieczenie'].forEach(k => { nowy[k] = t(k); });
   nowy.kraj = t('kraj').toUpperCase();
+  nowy.telefon = t('telefon').replace(/[\s\-().]/g, '');
   nowy.punkt = t('punkt').toUpperCase();
   nowy.ostroznie = Boolean(v('ostroznie')?.checked); nowy.weekend = Boolean(v('weekend')?.checked);
   nowy.karton = kar;
@@ -290,11 +291,24 @@ async function zapamietaj(z, f) {
     wiersze.push({ id: 'nadawca:' + f.mag, tresc: JSON.stringify(f.nadawca), opis: `Nadawca przesyłek (CSV BL Paczka) – magazyn ${f.mag}` });
   }
   const { nadawca, ...bezNadawcy } = f;   // nadawca jest wspólny dla magazynu – przy zamówieniu tylko jego dane przesyłki
+  // szkic (zamówienie jeszcze niezapisane): dane przesyłki trafią do zamówienia przy jego zapisie
+  const paczki = [{ karta: 'USTAWIENIA', wiersze }];
+  if (!z._szkic) paczki.push({ karta: 'ZAMOWIENIA', wiersze: [{ ...z, kurier_csv: JSON.stringify({ ...bezNadawcy, nadawca }) }] });
   try {
-    await sync.zapisz([{ karta: 'USTAWIENIA', wiersze }, { karta: 'ZAMOWIENIA', wiersze: [{ ...z, kurier_csv: JSON.stringify({ ...bezNadawcy, nadawca }) }] }]);
+    await sync.zapisz(paczki);
     await wczytaj();
   } catch { /* zostaje w kolejce */ }
 }
+
+const NAZWY_KRAJOW = { PL: 'Polska', DE: 'Deutschland', FR: 'France', ES: 'España', IT: 'Italia', NL: 'Nederland', BE: 'Belgique', AT: 'Österreich', CH: 'Schweiz',
+  GB: 'United Kingdom', IE: 'Ireland', PT: 'Portugal', CZ: 'Česko', SK: 'Slovensko', DK: 'Danmark', SE: 'Sverige', NO: 'Norge', FI: 'Suomi', LT: 'Lietuva', LV: 'Latvija',
+  EE: 'Eesti', HU: 'Magyarország', LU: 'Luxembourg', SI: 'Slovenija', HR: 'Hrvatska', RO: 'România', BG: 'България', GR: 'Ελλάδα' };
+/** Adres jednym tekstem do zamówienia (z formularza BL Paczki). */
+export const adresTekstem = f => [`${f.ulica || ''} ${f.nr || ''}${f.lokal ? '/' + f.lokal : ''}`.trim(), `${f.kod || ''} ${f.miasto || ''}`.trim(),
+  f.kraj && f.kraj !== 'PL' ? (NAZWY_KRAJOW[f.kraj] || f.kraj) : ''].filter(Boolean).join(', ');
+/** Kurier BL Paczki → przewoźnik w zamówieniu. */
+export const przewoznikZKuriera = (kurier, kraj) => ({ paczkomaty: 'InPost', inpost: kraj && kraj !== 'PL' ? 'InPost International' : 'InPost', pocztex: 'Poczta Polska',
+  dpd: 'DPD', dhl: 'DHL', gls: 'GLS', ups: 'UPS', fedex: 'FedEx', orlen: 'Orlen Paczka' })[String(kurier || '').toLowerCase()] || 'Inny';
 
 /** Okno eksportu dla jednego zamówienia wysyłkowego → plik CSV dla BL Paczki. */
 export async function eksportKuriera(z) {
@@ -305,16 +319,17 @@ export async function eksportKuriera(z) {
       [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Zapisz bez pobierania', wartosc: 'zapisz', klasa: 'drugorzedny' }, { etykieta: 'Pobierz CSV', wartosc: true, klasa: 'glowny' }]);
     if (!odp) return false;
     f = zFormularza(f);
-    if (odp === 'zapisz') { await zapamietaj(z, f); toast('Zapisane – następnym razem te wartości będą wpisane.', 'ok'); return false; }
+    if (odp === 'zapisz') { await zapamietaj(z, f); toast(z._szkic ? 'Dane przesyłki wpisane do zamówienia.' : 'Zapisane – następnym razem te wartości będą wpisane.', 'ok'); return z._szkic ? f : false; }
     bl = braki(f);
     if (bl.length) {
       const dalej = await okno('Brakuje danych', `<p>BL Paczka może odrzucić przesyłkę. Brakuje: <b>${bl.map(esc).join(', ')}</b>.</p>`,
         [{ etykieta: 'Uzupełnię', wartosc: false, klasa: 'glowny' }, { etykieta: 'Pobierz mimo to', wartosc: true, klasa: 'drugorzedny' }]);
       if (!dalej) continue;
     }
-    pobierz(`bl-paczka-${z.id}.csv`, trescCsv([wierszCsv(f)]));
+    const plik = `bl-paczka-${z._szkic ? (f.odbiorca || 'przesylka').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) : z.id}.csv`;
+    pobierz(plik, trescCsv([wierszCsv(f)]));
     await zapamietaj(z, f);
-    toast(`Pobrano bl-paczka-${z.id}.csv – zaimportuj go w BL Paczce.`, 'ok', 6000);
-    return true;
+    toast(`Pobrano ${plik} – zaimportuj go w BL Paczce.`, 'ok', 6000);
+    return z._szkic ? f : true;
   }
 }

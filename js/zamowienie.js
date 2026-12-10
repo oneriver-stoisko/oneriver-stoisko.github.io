@@ -3,7 +3,7 @@
 // forma płatności – i dopiero „Potwierdź” wysyła klientowi podsumowanie z danymi do płatności.
 
 import { $, $$, esc, kwotaTxt, iloscTxt, num, zaokr, liczba, liczbaNaTekst, dataKrotko, toast, okno } from './util.js';
-import { wczytaj, zamowienie, pozycjeZamowienia, klient, telefonE164, telefonCzytelny, opisCenKlienta, kwotyPodmiotow, kwotyPodmiotowZamowienia } from './dane.js';
+import { dane, wczytaj, zamowienie, pozycjeZamowienia, klient, telefonE164, telefonCzytelny, opisCenKlienta, kwotyPodmiotow, kwotyPodmiotowZamowienia } from './dane.js';
 import { STATUSY, PLATNE_POZNIEJ, FORMY, ETYKIETY_STATUSOW, OSOBY_WYSYLKI, czyTransport, czyInPost, magazynZam, ZNACZKI_MAGAZYNOW } from './konfiguracja.js';
 import { eksportujEpp } from './eksport-epp.js';
 import { eksportKuriera } from './kurier-csv.js';
@@ -180,7 +180,8 @@ function render(arg) {
           ${z.dostawa && !anulowane && !z.nr_przesylki && czyInPost(z.przewoznik) ? htmlInpost(z, k) : ''}
           ${z.nr_przesylki && !anulowane ? htmlPrzesylki(z) : ''}
           <dl class="info">
-            <div><dt>Wydarzenie</dt><dd>${esc([z.wydarzenie, z.magazyn].filter(Boolean).join(' · ') || '—')}</dd></div>
+            <div><dt>Wydarzenie</dt><dd>${esc([z.wydarzenie || 'bez wydarzenia', z.magazyn].filter(Boolean).join(' · '))}
+              <button type="button" class="link" data-akcja="zmien-wydarzenie">${z.wydarzenie ? 'zmień / usuń' : 'przypisz'}</button></dd></div>
             <div><dt>Podmiot</dt><dd>${(() => { const k = kwotyPodmiotowZamowienia(z); return k.INCO > 0 && k.OFI > 0 ? `INCO ${esc(kwotaTxt(k.INCO))} · OFI ${esc(kwotaTxt(k.OFI))}` : (k.OFI > 0 ? 'OFI' : 'INCO'); })()}${z.epp_ofi ? ` <small>(OFI w Subiekcie: ${z.epp_ofi === 'RW' ? 'RW – uszkodzenie' : 'paragon'})</small>` : ''}</dd></div>
             ${z.uwagi ? `<div><dt>Uwagi</dt><dd>${esc(z.uwagi)}</dd></div>` : ''}
           </dl>
@@ -325,6 +326,23 @@ async function klik(e) {
       toast(/Nieznana akcja/.test(err.message) ? 'Monitoring wymaga nowej wersji skryptu w arkuszu (v10).' : 'Nie udało się sprawdzić: ' + err.message, 'blad', 8000);
       b.disabled = false;
     }
+    return;
+  }
+  if (akcja === 'zmien-wydarzenie') {
+    const lista = dane.wydarzenia.filter(w => !/zako[nń]czon|zamkni|archiw/i.test(w.status || '') || w.id === z.wydarzenie_id || w.nazwa === z.wydarzenie);
+    const obecne = z.wydarzenie_id || (dane.wydarzenia.find(w => w.nazwa === z.wydarzenie)?.id) || '';
+    const reczne = z.wydarzenie && !dane.wydarzenia.some(w => w.id === obecne) ? z.wydarzenie : '';
+    const odp = await okno('Wydarzenie zamówienia', `<p>Zamówienie ${esc(z.id)} liczy się w rozliczeniu wybranego wydarzenia (kasa i sprzedaż w Finansach).</p>
+      <label class="pole"><span class="etykieta">Wydarzenie</span><select id="wyd-zam">
+        <option value="">— bez wydarzenia —</option>
+        ${reczne ? `<option value="__reczne" selected>${esc(reczne)} (wpisane ręcznie)</option>` : ''}
+        ${lista.map(w => `<option value="${esc(w.id)}"${w.id === obecne ? ' selected' : ''}>${esc(w.nazwa)}${w.od ? ` (${esc(w.od)})` : ''}</option>`).join('')}
+      </select></label>`, [{ etykieta: 'Anuluj', wartosc: false, klasa: 'drugorzedny' }, { etykieta: 'Zapisz', wartosc: true }]);
+    if (!odp) return;
+    const v = $('#wyd-zam')?.value ?? '';
+    if (v === '__reczne') return;
+    const w = dane.wydarzenia.find(x => x.id === v);
+    await zmienZamowienie({ wydarzenie: w ? w.nazwa : '', wydarzenie_id: w ? w.id : '' }, w ? `Przypisano do wydarzenia „${w.nazwa}”.` : 'Usunięto przypisanie do wydarzenia.');
     return;
   }
   if (akcja === 'kurier-csv') {
